@@ -19,15 +19,23 @@ class PatientsService extends BaseService {
         super(repository);
     }
 
-    async findAll(filters = {}) {
-        const patients = await super.findAll({ ...filters, active: true });
-        return this.toManyDTO(patients);
+    // Los datos clínicos (tratamientos y observaciones) solo los ven admin y doctor (commit b0448fb).
+    // Sin usuario (llamadas internas) tampoco se muestran
+    #forRole(patient, userSession) {
+        if (userSession?.rol === 'admin' || userSession?.rol === 'doctor') return patient;
+        const { treatments, observations, ...rest } = patient;
+        return rest;
     }
 
-    async findById(id) {
+    async findAll(filters = {}, userSession) {
+        const patients = await super.findAll({ ...filters, active: true });
+        return this.toManyDTO(patients).map(p => this.#forRole(p, userSession));
+    }
+
+    async findById(id, userSession) {
         const patient = await super.findActiveById(id);
         if (!patient) throw new NotFoundError("Paciente", id);
-        return this.toDTO(patient);
+        return this.#forRole(this.toDTO(patient), userSession);
     }
 
     async getOdontogram(patientID){
@@ -36,7 +44,7 @@ class PatientsService extends BaseService {
         return patient.dentalStatus 
     }
 
-    async paginatePatients(filters = {}, limit, page, sort) {
+    async paginatePatients(filters = {}, limit, page, sort, userSession) {
 
         if(filters.search){
             const regex = searchRegex(filters.search);
@@ -59,7 +67,7 @@ class PatientsService extends BaseService {
         const defaultSort = sort ? {lastName: parseInt(sort)} : {lastName: -1}
         
         const result = await this.repository.findPaginate(filters, limit, page, defaultSort);
-        result.docs = this.toManyDTO(result.docs);
+        result.docs = this.toManyDTO(result.docs).map(p => this.#forRole(p, userSession));
         
         return result;
     }
@@ -69,8 +77,9 @@ class PatientsService extends BaseService {
      * @param {Object} [options] limit, page, sort de la paginación.
      *                           includeInactive: incluye a los dados de baja. Lo usa el filtro por nombre del
      *                           listado de turnos, para que el historial de un paciente dado de baja se siga encontrando
+     * @param {Object} [userSession] Usuario que consulta: sin él (llamadas internas) no se devuelven los datos clínicos
      */
-    async searchPaginate(query, { limit, page, sort, includeInactive = false } = {}) {
+    async searchPaginate(query, { limit, page, sort, includeInactive = false } = {}, userSession) {
         const regex = searchRegex(query);
         let dftQuery = {
             $or: [
@@ -83,14 +92,14 @@ class PatientsService extends BaseService {
         if (!includeInactive) dftQuery.active = true;
 
         const result = await this.repository.findPaginate(dftQuery, limit, page, sort);
-        result.docs = this.toManyDTO(result.docs);
+        result.docs = this.toManyDTO(result.docs).map(p => this.#forRole(p, userSession));
         return result;
     }
 
     async create(newPatient, userSession) {
-        // Asignar el doctor si el usuario que crea es un doctor. Para el caso de un admin o Employee, se debe
-        // especificar el idDoctor en el newPatient.
-        newPatient.idDoctor = userSession.rol === "Doctor"
+        // Un doctor crea pacientes propios: se le asigna él mismo y se ignora el idDoctor del body.
+        // Admin y employee eligen el doctor con idDoctor
+        newPatient.idDoctor = userSession.rol === "doctor"
             ? userSession.id
             : newPatient.idDoctor;
 
@@ -102,17 +111,20 @@ class PatientsService extends BaseService {
         const patientDTO = new PatientDTO(newPatient);
         const created = await super.create(patientDTO);
         
-        return this.toDTO(created);
+        return this.#forRole(this.toDTO(created), userSession);
     }
 
-    async update(id, toUpdate) {
+    async update(id, toUpdate, userSession) {
+        // Un doctor no reasigna pacientes: el idDoctor del body se ignora
+        if (userSession.rol === "doctor") delete toUpdate.idDoctor;
+
         // Si cambia el doctor asignado: NotFoundError si no existe o fue dado de baja
         if (toUpdate.idDoctor) await doctorsService.findById(toUpdate.idDoctor);
 
         // Un paciente dado de baja no se edita: da 404
         const updated = await this.repository.updateByFilter({ _id: id, active: true }, this.toUpdateDTO(toUpdate));
         if (!updated) throw new NotFoundError("Paciente", id);
-        return this.toDTO(updated);
+        return this.#forRole(this.toDTO(updated), userSession);
     }
 
     async getPDF(patientId){

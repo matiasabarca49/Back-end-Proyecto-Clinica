@@ -19,7 +19,7 @@ paths:
           description: "Filtro por sexo"
           schema:
             type: string
-            enum: ["male", "female", "other"]
+            enum: ["male", "female", "another", "unspecified"]
         - name: sort
           in: query
           required: false
@@ -34,6 +34,8 @@ paths:
           schema:
             type: integer
             default: 1
+            minimum: 1
+            maximum: 10000
         - name: limit
           in: query
           required: false
@@ -41,6 +43,8 @@ paths:
           schema:
             type: integer
             default: 10
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: "Pacientes paginados obtenidos exitosamente"
@@ -73,11 +77,16 @@ paths:
                         type: boolean
         "404":
           description: "No se encontraron pacientes"
+        "400":
+          description: "Parámetros inválidos (sex, sort, page o limit)"
         "500":
           description: "Error en el servidor"
 
     post:
       summary: "Crear un nuevo paciente"
+      description: >
+        Roles admin, employee y doctor. Admin y employee indican el doctor con idDoctor;
+        un doctor no lo envía: el paciente queda asignado a él (si lo envía, se ignora).
       tags:
         - Patients
       security:
@@ -503,6 +512,10 @@ components:
           format: date
           description: "Fecha de nacimiento (YYYY-MM-DD)"
           example: "1990-05-15"
+        typeDNI:
+          type: string
+          enum: ["DNI", "LC", "LE", "CI", "Pasaporte"]
+          default: "DNI"
         dni:
           type: string
           description: "Documento de identidad del paciente (debe ser único)"
@@ -535,7 +548,7 @@ components:
           example: "987654321"
         idDoctor:
           type: string
-          description: "ID del doctor asignado al paciente"
+          description: "ID del doctor asignado al paciente. Requerido para admin y employee; un doctor no lo envía"
           example: "676491db50d8d925d49439cc"
         treatments:
           type: array
@@ -600,6 +613,9 @@ components:
         birth:
           type: string
           format: date
+        typeDNI:
+          type: string
+          enum: ["DNI", "LC", "LE", "CI", "Pasaporte"]
         dni:
           type: string
         sex:
@@ -616,16 +632,12 @@ components:
           type: string
         nAffiliate:
           type: string
-        treatments:
-          type: array
-          items:
-            type: object
-        observations:
-          type: array
-          items:
-            type: object
-        dentalStatus:
-          type: object
+        idDoctor:
+          type: string
+          description: "Cambia el doctor asignado. Si edita un doctor, se ignora"
+      description: >
+        Tratamientos, observaciones y odontograma no se editan acá: tienen sus propios endpoints.
+        Si se envían, se ignoran.
 
     PatientResponse:
       type: object

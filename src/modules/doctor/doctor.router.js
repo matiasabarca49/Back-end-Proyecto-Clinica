@@ -2,6 +2,7 @@ import express from 'express'
 import { getDoctors, updateDoctor, getDoctorById, getSchedules} from './doctor.controller.js';
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
 import { validateUpdateDoctor } from './doctor.validation.js';
+import { validatePagination } from '../../shared/validations/pagination.validation.js';
 
 const {Router} = express
 const router = new Router();
@@ -15,7 +16,7 @@ const router = new Router();
  * @middleware authRoles("Permisos de roles") Verifica los roles permitidos para acceder a la ruta
  * @returns {Array} Lista de doctores
  */
-router.get("/", authToken, authRoles("admin", "employee"), getDoctors);
+router.get("/", authToken, authRoles("admin", "employee"), validatePagination, getDoctors);
 
 /**
  * Obtener horarios de doctores

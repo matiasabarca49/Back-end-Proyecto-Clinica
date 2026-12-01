@@ -171,7 +171,7 @@ paths:
   /api/sessions/forgot-password:
     post:
       summary: "Solicitar recuperación de contraseña"
-      description: "Envía un email con un token JWT para restablecer la contraseña. El token expira en 15 minutos"
+      description: "Si el email pertenece a un usuario activo, le envía un email con un token para restablecer la contraseña (vence según RESET_EXPIRES, 15 minutos por defecto). A un email inexistente o de un usuario dado de baja no se le envía nada, y la respuesta es la misma para no revelar qué emails existen"
       tags:
         - Authorization
       requestBody:
@@ -189,22 +189,34 @@ paths:
                   example: "juan@example.com"
       responses:
         "200":
-          description: "Instrucciones enviadas (respuesta genérica por seguridad)"
+          description: "Respuesta genérica, exista o no el email"
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  message:
-                    type: string
-                    example: "Si el email existe, recibirás instrucciones."
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Si el email existe, recibirás instrucciones."
+        "400":
+          description: "Email faltante o inválido"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
         "500":
           description: "Error en el servidor"
 
   /api/sessions/reset-password:
     post:
       summary: "Restablecer contraseña"
-      description: "Actualiza la contraseña usando el token de recuperación recibido por email"
+      description: "Guarda la nueva contraseña usando el token de recuperación recibido por email. No acepta ninguna de las últimas 5 contraseñas del usuario. Deja mustChangePassword en false y envía un email de confirmación"
       tags:
         - Authorization
       requestBody:
@@ -219,13 +231,12 @@ paths:
               properties:
                 token:
                   type: string
-                  description: "Token JWT de recuperación recibido por email"
+                  description: "Token de recuperación recibido por email"
                   example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
                 password:
                   type: string
                   format: password
-                  description: "Nueva contraseña (mínimo 8 caracteres)"
-                  minLength: 8
+                  description: "Nueva contraseña"
                   example: "newSecurePassword123"
       responses:
         "200":
@@ -235,23 +246,26 @@ paths:
               schema:
                 type: object
                 properties:
-                  message:
-                    type: string
-                    example: "Contraseña actualizada correctamente"
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Contraseña actualizada correctamente"
         "400":
-          description: "Token inválido o expirado"
+          description: "Token o contraseña faltantes o que no son texto (ValidationErrorResponse). Token inválido o expirado, también si el usuario no existe o fue dado de baja; o contraseña ya usada (ErrorResponse)"
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                    example: "Token inválido o expirado"
-        "404":
-          description: "Usuario no encontrado"
+                oneOf:
+                  - $ref: "#/components/schemas/ValidationErrorResponse"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: "Error en el servidor"
+
   /api/sessions/refresh-token:
     post:
       summary: "Refrescar token"
@@ -399,6 +413,40 @@ components:
           format: password
           description: "Contraseña del usuario"
           example: "securePassword123"
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            message:
+              type: string
+              example: "Token inválido o expirado"
+            statusCode:
+              type: integer
+              example: 400
+
+    ValidationErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+                example: "email"
+              msg:
+                type: string
+                example: "El email no es válido"
 
     SecuritySchemes:
       cookieAuth:

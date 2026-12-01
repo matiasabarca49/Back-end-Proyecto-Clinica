@@ -1,7 +1,8 @@
 import expres from 'express';
-import {getUsers , getUserByID, createUser, deleteUser, updateUser, searchUsers} from './user.controller.js'
+import {getUsers , getUserByID, createUser, deleteUser, updateUser} from './user.controller.js'
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
-import { validateUpdateUser, validateUserData } from './user.validation.js';
+import { validateGetUsers, validateUpdateUser, validateUserData } from './user.validation.js';
+import { validatePagination } from '../../shared/validations/pagination.validation.js';
 const { Router } = expres;
 const router = new Router();
 
@@ -15,18 +16,7 @@ const router = new Router();
  * @middleware authToken, authRoles
  * @returns {Array} Lista de usuarios.
  */
-router.get("/", authToken, authRoles("admin"), getUsers)
-
-/**
- * Obtener múltiples usuarios por filtro 
- * 
- * @route GET /api/users/filter
- * @desc Puede obtener los usuario filtrando por query status o rol.
- * @access Private(admin)
- * @middleware authToken, authRoles
- * @returns {Array} Lista de usuarios que coinciden con el filtro.
- */
-router.get("/filter/", authToken, authRoles("admin"), searchUsers)
+router.get("/", authToken, authRoles("admin"), validatePagination, validateGetUsers, getUsers)
 
 /**
  * @route GET /api/users/{id}

@@ -197,11 +197,10 @@ describe('DELETE /api/users/:id', () => {
     const get = async (url) => (await request(app).get(url).set('Cookie', `accessToken=${accessToken}`).expect(200)).body.data;
     const ids = (list) => list.map(item => item.id);
 
-    // Usuarios: completo, paginado y por rol
+    // Usuarios: completo y paginado
     expect(ids(await get('/api/users'))).not.toContain(baja);
     expect(ids(await get('/api/users'))).toContain(activo);
     expect(ids((await get('/api/users?page=1')).docs)).not.toContain(baja);
-    expect(ids(await get('/api/users/filter?rol=doctor'))).toEqual([activo]);
 
     // Doctores: completo, paginado y horarios del calendario
     expect(ids(await get('/api/doctors'))).toEqual([activo]);
@@ -299,6 +298,13 @@ describe('API de Users', () => {
       expect(response.body).toHaveProperty('success', false);
     });
 
+  });
+
+  describe('GET /api/users con filtro de rol', () => {
+    it('rechaza un rol con operador de Mongo', async () => {
+      // qs convierte ?rol[$ne]=admin en un objeto: sin validar, se usaba como operador en el filtro
+      await request(app).get('/api/users?page=1&rol[$ne]=admin').set('Cookie', `accessToken=${accessToken}`).expect(400);
+    });
   });
 
   describe('GET /api/users/:id', () => {

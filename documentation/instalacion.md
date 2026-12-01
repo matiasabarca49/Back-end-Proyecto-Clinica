@@ -245,6 +245,26 @@ pnpm create-admin -e <email> -p <password> -n <nombre_usuario>
 
 **NOTA:** En caso de querer probar los endpoints en el navegador, en la raíz del servidor se encuentra un formulario de autenticación.
 
+# 7.2 Cargar datos de prueba (opcional)
+
+Para probar la agenda con datos, el siguiente comando carga 3 doctores, 30 pacientes y sus turnos:
+
+```
+pnpm seed-appointments
+```
+
+Usa la base de datos del archivo `.env` del entorno indicado en `NODE_ENV` (por defecto, development).
+
+Qué carga:
+
+- **Doctores:** dos con horario de lunes a sábado de 09:00 a 18:00 y turnos de 30 minutos, y uno con horario de tarde (lunes a viernes de 14:00 a 20:00, sábado de 09:00 a 13:00) y turnos de 20 minutos. Todos con la contraseña `Doctor1234!`.
+- **Pacientes:** 10 por doctor.
+- **Turnos:** desde el primer día del mes actual hasta el último día del segundo mes siguiente (3 meses). Los días anteriores a hoy tienen la agenda completa con turnos cerrados (finalizados, ausentes y cancelados); de hoy en adelante quedan horarios libres y los turnos están pendientes o confirmados.
+
+Los emails de los datos de prueba usan el dominio `seed.clinica.test`, y los turnos se cargan sin enviar emails de confirmación.
+
+**NOTA:** Si los datos de prueba ya están cargados, el comando avisa y no carga nada. Para volver a cargarlos hay que borrar esos datos de la base a mano.
+
 # 8. Documentación de la API
 
 La API REST del sistema se encuentra documentada mediante Swagger.

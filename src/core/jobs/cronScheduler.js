@@ -1,5 +1,5 @@
 import cron from 'node-cron';
-import { sendDailyAppointmentReminders } from '../../modules/appointment/appointment.jobs.js';
+import { sendDailyAppointmentReminders } from '../../modules/appointment/index.js';
 import logger from '../logger/logger.js';
 
 /**

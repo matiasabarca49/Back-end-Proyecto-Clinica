@@ -53,21 +53,20 @@ app.use(httpLogger);
  * ROUTES
 */
 //rutas datos
-import routeUser from './modules/user/user.router.js';
-import routePatient from './modules/patient/patient.router.js';
-import routeDoctor from './modules/doctor/doctor.router.js';
-import routeAppointments from './modules/appointment/appointment.router.js';
-import routeAuth from './modules/auth/auth.router.js';
-import routeNotices from './modules/notice/notice.router.js';
+import { userRouter } from './modules/user/index.js';
+import { patientRouter } from './modules/patient/index.js';
+import { doctorRouter } from './modules/doctor/index.js';
+import { appointmentRouter } from './modules/appointment/index.js';
+import { authRouter, googleAuthRouter } from './modules/auth/index.js';
+import { noticeRouter } from './modules/notice/index.js';
 //Manejo de errores y excepciones
 import { errorHandler, notFoundHandler } from './middlewares/errors.middleware.js';
 //Autenticación Google
 import { validateEnvVars } from './utils/dotenv.helper.js';
-import routeAuthGoogle from './modules/auth/passports/google.auth.router.js';
 //Health check
-import healthRouter from './modules/health/health.router.js';
+import { healthRouter } from './modules/health/index.js';
 //metrics
-import metricsRouter from './modules/metrics/metrics.router.js'
+import { metricsRouter } from './modules/metrics/index.js'
 
 
 //Raiz
@@ -76,17 +75,17 @@ app.get("/", (req, res) =>{
     // res.send("Backend");
 })
 
-app.use("/api/users", routeUser);
-app.use("/api/patients", routePatient);
-app.use("/api/doctors", routeDoctor);
-app.use("/api/appointments", routeAppointments);
-app.use("/api/sessions", routeAuth);
-app.use("/api/notices", routeNotices);
+app.use("/api/users", userRouter);
+app.use("/api/patients", patientRouter);
+app.use("/api/doctors", doctorRouter);
+app.use("/api/appointments", appointmentRouter);
+app.use("/api/sessions", authRouter);
+app.use("/api/notices", noticeRouter);
 
 //Autenticación Google
 let googleAuth = false;
 if(validateEnvVars("google")){
-    app.use("/api/auth", routeAuthGoogle);
+    app.use("/api/auth", googleAuthRouter);
     googleAuth = true;
 }
 
@@ -103,8 +102,12 @@ import SwaggerJsdoc from 'swagger-jsdoc'
 import SwaggerUIExpress from 'swagger-ui-express'
 import { swaggerOption, swaggerOpts } from './config/swagger.config.js'
 import { metricsMiddleware } from './middlewares/metrics.middleware.js';
-const specs = SwaggerJsdoc(swaggerOption)
-app.use('/api/docs', SwaggerUIExpress.serve, SwaggerUIExpress.setup(specs, swaggerOpts));
+import { requiredEnvVars } from './config/env.config.js';
+// La documentación muestra todas las rutas y cómo llamarlas: solo se publica en desarrollo
+if (requiredEnvVars.NODE_ENV === 'development') {
+    const specs = SwaggerJsdoc(swaggerOption)
+    app.use('/api/docs', SwaggerUIExpress.serve, SwaggerUIExpress.setup(specs, swaggerOpts));
+}
 
 //Manejo de Excepciones
 app.use(notFoundHandler);  // Maneja 404

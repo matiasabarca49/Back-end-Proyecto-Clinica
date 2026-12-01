@@ -1,5 +1,5 @@
 import logger from '../core/logger/logger.js';
-import { httpRequestDuration, httpRequestsTotal, registry } from '../modules/metrics/metrics.js';
+import { httpRequestDuration, httpRequestsTotal } from '../modules/metrics/index.js';
 import { performance } from "node:perf_hooks";
 
 export const metricsMiddleware = (req, res, next) => {

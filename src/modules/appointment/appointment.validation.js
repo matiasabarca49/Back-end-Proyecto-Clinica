@@ -34,12 +34,6 @@ export const validateGetAppointmets = [
     .optional()
     .isString().withMessage("Debe ser un string")
     .isIn(["pending", "confirmed","waiting","called", "noshow", "rescheduled","finalized", "canceled"]),
-  query("limit")
-    .optional()
-    .isInt({min: 1}).withMessage("Limite invalido"),
-  query("page")
-    .optional()
-    .isInt({min: 1}).withMessage("Limite invalido"),
   validate
 ]
 

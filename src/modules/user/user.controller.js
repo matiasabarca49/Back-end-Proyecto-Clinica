@@ -26,23 +26,6 @@ export const getUsers = async (req, res, next) => {
 };
 
 /**
- * Retorna múltiples usuarios por filtro status o rol
- */
-export const searchUsers = async (req, res, next) => {
-    try {
-        const { status, rol } = req.query;
-        if(!status && !rol ) throw new Error("Query necesarias [status, role] ")
-
-        const usersGetted = await usersService.searchUsers({ status, rol});
-        
-        return res.status(200).json({ success: true, data: usersGetted })
-
-    } catch (error) {
-        next(error)
-    }
-};
-
-/**
  * Retorna un usuario por ID
  */
 export const getUserByID = async (req, res, next) => {

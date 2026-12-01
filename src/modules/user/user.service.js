@@ -43,24 +43,10 @@ class UsersService extends BaseService{
      * @returns {Promise<Object>} Usuario formateado como DTO
      */
     async findUserByEmail(email){
+        // Un objeto ({ $ne: null }) usado como filtro traería a cualquier usuario
+        if (typeof email !== 'string') return undefined
         const user = await this.repository.findByFilter({email: email})
         return user ? this.toDTO(user) : undefined
-    }
-
-    /**
-     * Busca usuarios por filtro (status, rol) y retorna formateados como DTO
-     * @param {Object} filter - Filtro de búsqueda (status, rol)
-     * @returns {Promise<Array>} Array de usuarios formateados como DTO
-     */
-    async searchUsers({ status, rol}){
-        const filter = { active: true };
-
-        if (status) filter.status = status;
-        if (rol) filter.rol = rol;
-        
-        const users = await this.repository.findManyByFilter(filter);
-
-        return this.toManyDTO(users);
     }
 
     /**
@@ -267,6 +253,54 @@ class UsersService extends BaseService{
         return true;
     }
     
+    // Métodos para la autenticación: devuelven el documento tal cual está en la base (con el hash de la
+    // contraseña) e incluyen a los dados de baja, porque auth responde 403 en vez de 404. No exponer su resultado sin DTO
+
+    /**
+     * Busca un usuario por email, con el hash de la contraseña
+     * @param {String} email - Email del usuario
+     * @returns {Promise<Object|null>} Documento del usuario o null
+     */
+    async findByEmailWithPassword(email){
+        // Un objeto ({ $ne: null }) usado como filtro traería a cualquier usuario
+        if (typeof email !== 'string') return null
+        return await this.repository.findByFilter({ email: email })
+    }
+
+    /**
+     * Busca un usuario por ID, con el hash de la contraseña
+     * @param {String} id - ID del usuario
+     * @returns {Promise<Object|null>} Documento del usuario o null
+     */
+    async findByIdWithPassword(id){
+        return await super.findById(id)
+    }
+
+    /**
+     * Registra la fecha de última conexión sin modificar los timestamps
+     * @param {String} id - ID del usuario
+     */
+    async updateLastLogin(id){
+        await this.repository.updateWhioutTStamp(id, { lastLogintAt: new Date() })
+    }
+
+    /**
+     * Guarda una nueva contraseña ya hasheada y su historial
+     * @param {String} id - ID del usuario
+     * @param {String} password - Hash de la nueva contraseña
+     * @param {Array<String>} passwordHistory - Hashes de las contraseñas usadas
+     * @returns {Promise<Object|null>} Documento actualizado o null si no existe o fue dado de baja
+     */
+    async updatePassword(id, password, passwordHistory){
+        // active en el filtro de la escritura: si se dio de baja después de leerlo, no se escribe
+        return await this.repository.updateByFilter({ _id: id, active: true }, {
+            password,
+            passwordHistory,
+            mustChangePassword: false,
+            passwordChangedAt: new Date()
+        })
+    }
+
     //Métodos de mapeo DTO
     toFormatDTO(userData) {
         return new UserDTO(userData)

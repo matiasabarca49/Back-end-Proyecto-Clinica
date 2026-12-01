@@ -1,31 +1,36 @@
 import {AppError, ForbiddenError, InvalidCredentialsError, NotFoundError, ValidationError} from "../../core/exceptions/index.js";
 import { generateTokens } from "../../core/services/jwt.service.js";
-import { User } from "../user/user.model.js";
-import { UserDTO } from "../user/index.js";
-import MongoRepository from "../../core/repositories/implementations/mongo.repository.js";
+import { UsersService, UserDTO } from "../user/index.js";
 import RedisRepository from "../../core/repositories/implementations/redis.repository.js";
-import { send2FACode, sendLoginSuccessNotification } from "../../utils/email.helpers.js";
+import { send2FACode, sendLoginSuccessNotification, sendPasswordResetEmail, sendPasswordUpdatedEmail } from "../../utils/email.helpers.js";
 import { createhash, isValidPassword} from "../../utils/utils.js";
-import BaseService from "../../core/services/base.service.js";
 import logger from "../../core/logger/logger.js";
+import { requiredEnvVars } from "../../config/env.config.js";
+import jwt from "jsonwebtoken";
+import { randomInt, randomUUID } from "crypto";
 
-class AuthService extends BaseService {
+const { RESET_SECRET, RESET_EXPIRES } = requiredEnvVars;
+
+const TWO_FACTOR_EXPIRATION = 5 * 60; // segundos
+const TWO_FACTOR_MAX_ATTEMPTS = 3;
+
+// Hash con el mismo costo que las contraseñas reales: el login compara contra él cuando el email no existe
+const DUMMY_PASSWORD_HASH = createhash(randomUUID());
+
+class AuthService {
 
     constructor() {
-        const mongoRepository = new MongoRepository(User);
-        super(mongoRepository);
+        this.usersService = new UsersService();
         this.sessionRepository = new RedisRepository();
-        this.pendingCodes = new Map(); // Mapa en memoria para códigos 2FA pendientes
     }
 
     async login(credentials) {
 
-        const user = await this.repository.findByFilter({ email: credentials.email });
-        if (!user) throw new InvalidCredentialsError('credenciales incorrectas');
+        const user = await this.usersService.findByEmailWithPassword(credentials.email);
 
-        const isPasswordValid = isValidPassword(user.password, credentials.password);
-        
-        if (!isPasswordValid) throw new InvalidCredentialsError('credenciales incorrectas');
+        // Si el email no existe se compara igual, contra un hash ficticio, para que el tiempo no lo revele
+        const isPasswordValid = await isValidPassword(user?.password ?? DUMMY_PASSWORD_HASH, credentials.password);
+        if (!user || !isPasswordValid) throw new InvalidCredentialsError('credenciales incorrectas');
 
         // Después de la contraseña: a quien no la conoce no se le revela que la cuenta fue dada de baja
         if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
@@ -44,7 +49,7 @@ class AuthService extends BaseService {
         });
         
         // Actualizar la fecha de última conexión sin modificar timestamps
-        await this.repository.updateWhioutTStamp(_id, { lastLogintAt: new Date() });
+        await this.usersService.updateLastLogin(_id);
 
         //registrar inicio de session
         logger.info(`Inicio local exitoso | user: ${_id}`)
@@ -53,7 +58,7 @@ class AuthService extends BaseService {
     }
 
     async login2factor(email) {
-        const user = await this.repository.findByFilter({ email: email });
+        const user = await this.usersService.findByEmailWithPassword(email);
         if (!user) throw new InvalidCredentialsError('credenciales incorrectas');
 
         // Antes de generar y enviar el código
@@ -63,12 +68,11 @@ class AuthService extends BaseService {
         /* const isPasswordValid = isValidPassword(user.password, credentials.password);
         if (!isPasswordValid) throw new Error('Credenciales incorrectas'); */
 
-        // Generar y guardar código (siempre como string) con vencimiento
-        const code = String(Math.floor(100000 + Math.random() * 900000)); // 6 dígitos string
-        const expires = Date.now() + 5 * 60 * 1000; // 5 minutos
-        const key = user._id.toString(); // clave consistente (string)
+        // Código de 6 dígitos con un generador criptográfico; se guarda en Redis para que lo vean todas las instancias
+        const code = String(randomInt(100000, 1000000));
+        const key = user._id.toString();
 
-        this.pendingCodes.set(key, { code, expires });
+        await this.sessionRepository.saveTwoFactorCode(key, code, TWO_FACTOR_EXPIRATION);
 
         // Enviar email con el código usando helper
         const sent = await send2FACode(
@@ -78,7 +82,7 @@ class AuthService extends BaseService {
         );
 
         if (!sent) {
-            this.pendingCodes.delete(key);
+            await this.sessionRepository.deleteTwoFactorCode(key);
             throw new AppError('No se pudo enviar el código de verificación', 500);
         }
 
@@ -87,28 +91,30 @@ class AuthService extends BaseService {
 
     async verify2factor(userId, code) {
 
-        if (!userId || !code) throw new ValidationError("Debes realizar unar solitud de ingreso")
+        // Primero se suma el intento y después se compara: si llegan varios a la vez, cuentan todos
+        const pending = await this.sessionRepository.addTwoFactorAttempt(userId);
 
-        const pending = this.pendingCodes.get(userId);
-        if (!pending) {
+        if (!pending.code) {
+            // No se pidió o venció: el intento creó la clave sin código ni vencimiento, se borra
+            await this.sessionRepository.deleteTwoFactorCode(userId);
             throw new AppError('No hay un código pendiente para este usuario o ha expirado', 498);
         }
 
-        if (pending.code !== code) {
-            throw new AppError('Código de verificación incorrecto', 498);
+        // Al tercer intento fallido el código se invalida (también si llegaron más en paralelo)
+        const isCorrect = pending.code === code;
+        if (pending.attempts > TWO_FACTOR_MAX_ATTEMPTS || (!isCorrect && pending.attempts === TWO_FACTOR_MAX_ATTEMPTS)) {
+            await this.sessionRepository.deleteTwoFactorCode(userId);
+            throw new AppError('Demasiados intentos. Solicitá un nuevo código', 498);
         }
 
-        // Verificar expiración
-        if (Date.now() > pending.expires) {
-            this.pendingCodes.delete(userId);
-            throw new AppError('El código de verificación ha expirado', 498);
-        }
+        if (!isCorrect) throw new AppError('Código de verificación incorrecto', 498);
 
-        // Código correcto, eliminar del mapa
-        this.pendingCodes.delete(userId);
+        // Un solo uso: si dos requests llegan con el código correcto, entra solo la que logra borrarlo
+        const consumed = await this.sessionRepository.deleteTwoFactorCode(userId);
+        if (!consumed) throw new AppError('No hay un código pendiente para este usuario o ha expirado', 498);
 
         //Buscar usuario
-        const user = await super.findById(userId);;
+        const user = await this.usersService.findByIdWithPassword(userId);
         if (!user) throw new NotFoundError("Usuario", userId);
         // Lo pueden haber dado de baja después de pedir el código
         if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
@@ -121,13 +127,13 @@ class AuthService extends BaseService {
         await this.sessionRepository.saveRefreshToken(id.toString(), tokens.refreshToken, 7 * 24 * 60 * 60);
 
         //Guardar usuario en redis que expira en 1h
-        this.sessionRepository.create({
+        await this.sessionRepository.create({
             userId: id.toString(),
             expiration: 7 * 24 * 60 * 60 // 7 días en segundos
         });
 
         // Actualizar la fecha de última conexión sin modificar timestamps
-        await this.repository.updateWhioutTStamp(id, { lastLogintAt: new Date() });
+        await this.usersService.updateLastLogin(id);
 
         sendLoginSuccessNotification(user.email, user.name)
               .catch(err => logger.error({
@@ -163,7 +169,7 @@ class AuthService extends BaseService {
         });
 
         // Actualizar la fecha de última conexión sin modificar timestamps
-        await this.repository.updateWhioutTStamp(id, { lastLogintAt: new Date() });
+        await this.usersService.updateLastLogin(id);
 
         //registrar inicio de session
         logger.info(`Inicio con google exitoso | user: ${id}`)
@@ -191,42 +197,80 @@ class AuthService extends BaseService {
 
     async changePassword(currentPassword, newPassword, userSession){
         //Verificar que la password actual sea correcta
-        const user = await super.findById(userSession.id)
-        const checkPassoword = isValidPassword(user.password, currentPassword)
+        const user = await this.usersService.findByIdWithPassword(userSession.id)
+        const checkPassoword = await isValidPassword(user.password, currentPassword)
         if(!checkPassoword) throw new InvalidCredentialsError("Las contraseña actual, no es correcta")
         //verificar que la password nueva no sea igual a la anterior
         if(currentPassword === newPassword ) throw new InvalidCredentialsError("La contraseña debe ser distinta a la anterior")
         
-        //verificar que la nueva contraseña no se haya usado antes    
-        let arrayPassword = user.passwordHistory
-        const isReused = user.passwordHistory.some(oldPassword => 
-            isValidPassword(oldPassword, newPassword)
-        );
-        if(isReused) throw new InvalidCredentialsError("La contraseña ya se usó antes")
-        //Limpiar array para que solo se guarden 5
-        if(arrayPassword.length >= 5){
-            arrayPassword = arrayPassword.slice(1)
-        }
-        //Creamos hash de la contraseña
-        const hashPassword = createhash(newPassword)
-        arrayPassword.push(hashPassword)
+        const { hashPassword, arrayPassword } = await this.#hashNewPassword(user, newPassword)
 
-        // Solo los campos de la contraseña: el update valida lo que se envía, no el usuario completo
-        const userUpdated = await super.update(userSession.id, {
-            password: hashPassword,
-            passwordHistory: arrayPassword,
-            mustChangePassword: false,
-            passwordChangedAt: new Date()
-        })
+        const userUpdated = await this.usersService.updatePassword(userSession.id, hashPassword, arrayPassword)
         if (!userUpdated) throw new NotFoundError("Usuario", userSession.id);
 
         // DTO de respuesta: no exponer el hash de la contraseña ni el historial
         return UserDTO.toResponse(userUpdated)
     }
 
+    async forgotPassword(email) {
+        // Si no existe o fue dado de baja no se envía nada: la respuesta es la misma para no revelar qué emails existen
+        const user = await this.usersService.findByEmailWithPassword(email.toLowerCase())
+        if (!user || !user.active) return
+
+        const token = jwt.sign({ id: user._id }, RESET_SECRET, { expiresIn: RESET_EXPIRES })
+
+        const sent = await sendPasswordResetEmail(user.email, user.name, token, RESET_EXPIRES)
+        // No se informa al usuario para no revelar que el email existe
+        if (!sent) logger.error({ message: "No se pudo enviar el email de recuperación", user: user._id.toString() })
+    }
+
+    async resetPassword(token, password) {
+        let payload
+        try {
+            payload = jwt.verify(token, RESET_SECRET)
+        } catch {
+            throw new ValidationError("Token inválido o expirado")
+        }
+        // El id se usa en la consulta: si no es un string podría ser un operador de Mongo
+        if (typeof payload.id !== "string") throw new ValidationError("Token inválido o expirado")
+
+        // Inexistente o dado de baja responden igual que un token inválido: sin el id ni el motivo
+        const user = await this.usersService.findByIdWithPassword(payload.id)
+        if (!user || !user.active) throw new ValidationError("Token inválido o expirado")
+
+        const { hashPassword, arrayPassword } = await this.#hashNewPassword(user, password)
+
+        const userUpdated = await this.usersService.updatePassword(user._id, hashPassword, arrayPassword)
+        if (!userUpdated) throw new ValidationError("Token inválido o expirado")
+
+        sendPasswordUpdatedEmail(user.email, user.name)
+            .catch(err => logger.error({
+                message: "Email de confirmación de cambio de contraseña falló",
+                error: err.message || err,
+                stack: err.stack
+            }))
+    }
+
+    // Rechaza una contraseña ya usada y devuelve su hash junto con el historial actualizado (guarda las últimas 5)
+    async #hashNewPassword(user, newPassword) {
+        // isValidPassword es asíncrono: some() no espera promesas, así que se comparan todas y después se mira el resultado
+        const matches = await Promise.all(user.passwordHistory.map(oldPassword => isValidPassword(oldPassword, newPassword)));
+        const isReused = matches.some(Boolean);
+        if(isReused) throw new ValidationError("La contraseña ya se usó antes")
+
+        let arrayPassword = user.passwordHistory
+        if(arrayPassword.length >= 5){
+            arrayPassword = arrayPassword.slice(1)
+        }
+        const hashPassword = createhash(newPassword)
+        arrayPassword.push(hashPassword)
+
+        return { hashPassword, arrayPassword }
+    }
+
     async refreshSession(userId, refreshToken) {
         //Validar usuario
-        const user = await super.findById(userId);
+        const user = await this.usersService.findByIdWithPassword(userId);
 
         if (!user) throw new NotFoundError("Usuario", userId);
         // Antes de tocar los tokens: un dado de baja no renueva la sesión

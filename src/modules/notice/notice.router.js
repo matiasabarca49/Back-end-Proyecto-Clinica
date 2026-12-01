@@ -9,6 +9,7 @@ import {
 
 import { authToken, authRoles } from '../../middlewares/auth.middlewares.js';
 import { validateNoticeData, validateUpdateNotice } from './notice.validation.js';
+import { validatePagination } from '../../shared/validations/pagination.validation.js';
 
 const router = express.Router();
 
@@ -18,7 +19,7 @@ const router = express.Router();
  * @route GET /notices
  * @returns {Array} Lista de avisos
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), getNotices);
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, getNotices);
 
 
 /**

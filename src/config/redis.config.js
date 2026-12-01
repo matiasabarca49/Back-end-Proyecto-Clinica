@@ -13,16 +13,22 @@ import logger from '../core/logger/logger.js';
 
 // Variable global para almacenar la única instancia del cliente.
 let redisClientInstance = null; 
+// Conexión en curso: las llamadas simultáneas la esperan en vez de abrir otro cliente
+let connecting = null;
 
 /**
  * Función asíncrona que conecta a Redis o devuelve la instancia existente.
  * @returns {Promise<object>} El cliente Redis conectado.
  */
 export async function getRedisClient() {
-    // 1. Verificar si la instancia ya existe
     if (redisClientInstance && redisClientInstance.isOpen) {
         return redisClientInstance;
     }
+    connecting ??= connectRedis().finally(() => { connecting = null; });
+    return connecting;
+}
+
+async function connectRedis() {
 
     //Usamos la función importada 'createClient'
     const client = createClient({
@@ -57,10 +63,10 @@ export async function getRedisClient() {
     } catch (error) {
         logger.error({
             message: "No se puedo conectar a Redis",
-            error: err.message,
-            stack: err.stack
+            error: error.message,
+            stack: error.stack
         });
-        await closeRedis(); // Cierra la conexión si hay un error
+        await client.destroy(); // El cliente que falló todavía no es redisClientInstance: closeRedis no lo cerraría
         
         process.exit(1);
     }

@@ -63,6 +63,31 @@ class RedisRepository extends SessionRepository {
         const result = await redisClient.del(`refreshToken:${refreshToken}`);
         return result > 0;
     }
+
+    // Código del login con 2FA: uno por usuario; guardar uno nuevo pisa el anterior y reinicia los intentos
+    async saveTwoFactorCode(userId, code, expiration) {
+        const redisClient = await getRedisClient();
+        await redisClient.multi()
+            .hSet(`2fa:${userId}`, { code, attempts: 0 })
+            .expire(`2fa:${userId}`, expiration)
+            .exec();
+    }
+
+    // Suma un intento y lee el código en una sola operación atómica: los intentos en paralelo cuentan todos
+    async addTwoFactorAttempt(userId) {
+        const redisClient = await getRedisClient();
+        const [attempts, code] = await redisClient.multi()
+            .hIncrBy(`2fa:${userId}`, 'attempts', 1)
+            .hGet(`2fa:${userId}`, 'code')
+            .exec();
+        return { attempts, code };
+    }
+
+    async deleteTwoFactorCode(userId) {
+        const redisClient = await getRedisClient();
+        const result = await redisClient.del(`2fa:${userId}`);
+        return result > 0;
+    }
 }
 
 export default RedisRepository;

@@ -1,8 +1,8 @@
 import express from 'express';
-import { currentUser, disconnectUser, loginUser,verify2FA,loginUser2fa, changePassword, refreshToken } from './auth.controller.js';
-import { forgotPassword,resetPassword } from './password.controller.js';
+import { currentUser, disconnectUser, loginUser,verify2FA,loginUser2fa, changePassword, refreshToken, forgotPassword, resetPassword } from './auth.controller.js';
 import { authRefreshToken, authToken} from '../../middlewares/auth.middlewares.js';
-import { changePasswordLimit, loginLimit, refreshTokenLimit } from '../../middlewares/rateLimit.middleware.js';
+import { changePasswordLimit, forgotPasswordAccountLimit, forgotPasswordLimit, loginAccountLimit, loginLimit, refreshTokenLimit, resetPasswordLimit, twoFactorCodeLimit, twoFactorDailyLimit, twoFactorIpLimit } from '../../middlewares/rateLimit.middleware.js';
+import { validateForgotPassword, validateLogin, validateLogin2fa, validateResetPassword, validateVerify2fa } from './auth.validation.js';
 
 const { Router } = express;
 const router = new Router();
@@ -31,25 +31,26 @@ router.get("/disconnect", authToken, disconnectUser);
  * @route POST /api/session/login
  * @desc Inicio con usuario y contraseña, genera tokens de acceso y refresco
  * @access Público
- * @Limit loginLimit 5 solicitudes cada 15 min 
+ * @Limit loginLimit 30 intentos fallidos cada 15 min por IP; loginAccountLimit 5 por cuenta
  * @returns {Object} Objeto con tokens de acceso y refresco, o mensaje de error si las credenciales son inválidas
 */
-router.post("/login", loginLimit, loginUser);
+router.post("/login", loginLimit, validateLogin, loginAccountLimit, loginUser);
 
 /**
  * @route POST /api/session/login-2fa
  * @desc  Inicio de sesión con código de verificación. Se envia el código al correo del usuario.
  * @access Público
+ * @Limit loginLimit 30 intentos fallidos y twoFactorIpLimit 30 pedidos cada 15 min por IP; por cuenta, twoFactorCodeLimit 3 códigos cada 15 min y twoFactorDailyLimit 20 por día
 */
-router.post("/login-2fa", loginLimit, loginUser2fa);
+router.post("/login-2fa", loginLimit, twoFactorIpLimit, validateLogin2fa, twoFactorCodeLimit, twoFactorDailyLimit, loginUser2fa);
 
 /**
  * @route POST /api/session/verify-2fa
  * @desc  Segundo paso de verificación, genera tokens de acceso y refresco
- * @Limit loginLimit 5 solicitudes cada 15 min
+ * @Limit loginLimit 30 intentos fallidos cada 15 min por IP
  * @access Público
 */
-router.post("/verify-2fa", loginLimit, verify2FA);
+router.post("/verify-2fa", loginLimit, validateVerify2fa, verify2FA);
 
 /**
  * Regeneración de token de acceso usando el refresh token
@@ -64,26 +65,28 @@ router.post("/refresh-token", authRefreshToken, refreshTokenLimit, refreshToken)
 
 /**
  * @route POST /api/session/forgot-password
- * @Limit changePasswordLimit 3 solicitudes por hora
+ * @Limit forgotPasswordLimit 5 solicitudes por hora por IP; forgotPasswordAccountLimit 3 por hora por cuenta
  * @access Público
+ * @middleware validateForgotPassword
 */
-router.post("/forgot-password", changePasswordLimit, forgotPassword);
+router.post("/forgot-password", forgotPasswordLimit, validateForgotPassword, forgotPasswordAccountLimit, forgotPassword);
 
 /**
  * @route POST /api/session/reset-password
- * @Limit changePasswordLimit 3 solicitudes por hora
+ * @Limit resetPasswordLimit 5 intentos fallidos por hora
  * @access Público
+ * @middleware validateResetPassword
 */
-router.post("/reset-password", changePasswordLimit, resetPassword);
+router.post("/reset-password", resetPasswordLimit, validateResetPassword, resetPassword);
 
 /**
  * @route POST /api/session/change-password
  * @desc  Permite al usuario cambiar su contraseña actual con la session activa. Se requiere que el usuario esté autenticado y tenga un token de acceso válido en la cookie. La nueva contraseña se valida y se actualiza en la base de datos.
  * @access Privado (requiere token de acceso)
- * @Limit changePasswordLimit 3 solicitudes por hora
+ * @Limit changePasswordLimit 5 intentos fallidos por hora por usuario
  * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis
 */
-router.patch("/change-password", changePasswordLimit, authToken, changePassword)
+router.patch("/change-password", authToken, changePasswordLimit, changePassword)
 
 
 export default router;

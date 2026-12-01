@@ -1,10 +1,19 @@
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import validate from '../../middlewares/validations.middleware.js';
 import { doctorFieldsCreateRules, doctorFieldsUpdateRules } from '../doctor/index.js';
 
 // Condición para las reglas de doctor en el alta: el rol viene en el mismo body
 const isDoctorRol = (value, { req }) =>
   typeof req.body?.rol === 'string' && req.body.rol.trim().toLowerCase() === 'doctor';
+
+// Filtro del listado: solo los roles del modelo. isString primero: ?rol[$ne]=x llega como objeto y,
+// sin esto, se usaba como operador en el filtro de Mongo
+export const validateGetUsers = [
+  query('rol').optional()
+    .isString().withMessage('Rol inválido').bail()
+    .isIn(['admin', 'doctor', 'employee', 'dashboard']).withMessage('Rol inválido'),
+  validate
+];
 
 export const validateUserData= [
   body('name')
@@ -25,6 +34,8 @@ export const validateUserData= [
     .toLowerCase(),
   body('email')
     .notEmpty().withMessage('El email es requerido')
+    .isString().withMessage('El email debe ser un texto')
+    .bail()
     .isEmail().withMessage('Debe ser un email válido'),
   body('password')
     .notEmpty().withMessage('La contraseña es requerida')

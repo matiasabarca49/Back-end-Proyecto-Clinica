@@ -68,8 +68,8 @@ export class PatientDTO {
         if (patient.email) updatedPatient.email = patient.email.toLowerCase();
         if (patient.medicalCoverage) updatedPatient.medicalCoverage = patient.medicalCoverage;
         if (patient.nAffiliate) updatedPatient.nAffiliate = patient.nAffiliate;
-        if (patient.observations) updatedPatient.observations = patient.observations;
-        if (patient.treatments) updatedPatient.treatments = patient.treatments;
+        // observations y treatments no se editan acá: tienen sus endpoints, que agregan o borran de a uno.
+        // Desde el PUT se reemplazaba la lista entera (ej: treatments: [] borraba todos los tratamientos)
         if (patient.idDoctor) updatedPatient.idDoctor = patient.idDoctor;
         if (patient.status) updatedPatient.status = patient.status;
         return updatedPatient;

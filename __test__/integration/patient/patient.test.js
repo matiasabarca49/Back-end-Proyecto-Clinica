@@ -47,9 +47,36 @@ describe('API de Pacientes', () => {
       expect(Array.isArray(response.body) || Array.isArray(response.body.data)).toBe(true);
       expect(response.body.data.length === 0)
     });
+
+    it('rechaza un filtro de sexo con operador de Mongo', async () => {
+      // qs convierte ?sex[$regex]=.* en un objeto: sin validar, se usaba como operador en el filtro
+      await request(app).get('/api/patients?sex[$regex]=.*').set('Cookie', `accessToken=${accessToken}`).expect(400);
+    });
   });
 
   describe('POST /api/patients', () => {
+    it('un doctor crea pacientes propios, aunque mande el id de otro doctor', async () => {
+      const { body } = await request(app).post('/api/users').set('Cookie', `accessToken=${accessToken}`).send({
+        name: 'Ana', lastName: 'Ruiz', email: 'ana.ruiz@test.com', password: 'Segura123!', rol: 'doctor',
+        dni: '30999888', phone: '2610000000', professionalLicense: 'MP-2000', color: '#336699', frequency: 30,
+      }).expect(201);
+      const otroDoctorId = body.data.id;
+
+      const login = await request(app).post('/api/sessions/login').send({ email: 'juan.perez@test.com', password: 'Segura123!' }).expect(200);
+      const doctorCookie = login.headers['set-cookie'].find(c => c.startsWith('accessToken=')).split(';')[0];
+      const paciente = (dni, extra) => ({
+        name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni, sex: 'female', address: 'Calle Falsa 123',
+        phone: '1234567890', email: `${dni}@test.com`, medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
+      });
+
+      // Sin idDoctor, y con el de otro doctor: los dos quedan asignados al doctor que los crea
+      const sinId = await request(app).post('/api/patients').set('Cookie', doctorCookie).send(paciente('11111111')).expect(201);
+      const conOtro = await request(app).post('/api/patients').set('Cookie', doctorCookie).send(paciente('22222222', { idDoctor: otroDoctorId })).expect(201);
+
+      const asignados = await Patient.find({ _id: { $in: [sinId.body.data.id, conOtro.body.data.id] } }).lean();
+      expect(asignados.map(p => String(p.idDoctor))).toEqual([doctorId, doctorId]);
+    });
+
     it('no asigna un paciente a un doctor inexistente o dado de baja, ni al crearlo ni al editarlo', async () => {
       const api = (method, url) => request(app)[method](url).set('Cookie', `accessToken=${accessToken}`);
       const paciente = (idDoctor) => ({
@@ -146,6 +173,30 @@ describe('API de Pacientes', () => {
   });
 
   describe('GET /api/patients/:id', () => {
+    it('employee no ve los tratamientos ni las observaciones del paciente', async () => {
+      const api = (method, url, cookie = `accessToken=${accessToken}`) => request(app)[method](url).set('Cookie', cookie);
+      const pacienteId = (await api('post', '/api/patients').send({
+        name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female', address: 'Calle Falsa 123',
+        phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', idDoctor: doctorId
+      }).expect(201)).body.data.id;
+      await api('post', `/api/patients/${pacienteId}/treatments`).send({ name: 'Limpieza', dateStart: '2026-01-01', dateEnd: '2026-01-02', status: 'pending' }).expect(200);
+      await api('post', `/api/patients/${pacienteId}/observations`).send({ name: 'Sensibilidad', status: 'pending' }).expect(200);
+
+      await api('post', '/api/users').send({ name: 'Laura', lastName: 'Gomez', email: 'laura@test.com', password: 'Segura123!', rol: 'employee' }).expect(201);
+      const login = await request(app).post('/api/sessions/login').send({ email: 'laura@test.com', password: 'Segura123!' }).expect(200);
+      const employeeCookie = login.headers['set-cookie'].find(c => c.startsWith('accessToken=')).split(';')[0];
+
+      // Datos clínicos: solo admin y doctor. Recepción ve la ficha sin ellos
+      const deEmployee = (await api('get', `/api/patients/${pacienteId}`, employeeCookie).expect(200)).body.data;
+      expect(deEmployee.name).toBe('Sofia');
+      expect(deEmployee).not.toHaveProperty('treatments');
+      expect(deEmployee).not.toHaveProperty('observations');
+
+      const deAdmin = (await api('get', `/api/patients/${pacienteId}`).expect(200)).body.data;
+      expect(deAdmin.treatments).toHaveLength(1);
+      expect(deAdmin.observations).toHaveLength(1);
+    });
+
     it('debería retornar un paciente por ID', async () => {
       // Primero crear un paciente
       const nuevoPaciente = {
@@ -179,6 +230,44 @@ describe('API de Pacientes', () => {
 
       expect(response.body.data.name).toBe('Maria');
       expect(response.body.data.id).toBe(pacienteId);
+    });
+  });
+
+  describe('PUT /api/patients/:id', () => {
+    const paciente = (extra) => ({
+      name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female', address: 'Calle Falsa 123',
+      phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
+    });
+
+    it('un doctor no puede reasignar su paciente a otro doctor', async () => {
+      const { body } = await request(app).post('/api/users').set('Cookie', `accessToken=${accessToken}`).send({
+        name: 'Ana', lastName: 'Ruiz', email: 'ana.ruiz@test.com', password: 'Segura123!', rol: 'doctor',
+        dni: '30999888', phone: '2610000000', professionalLicense: 'MP-2000', color: '#336699', frequency: 30,
+      }).expect(201);
+      const otroDoctorId = body.data.id;
+
+      const login = await request(app).post('/api/sessions/login').send({ email: 'juan.perez@test.com', password: 'Segura123!' }).expect(200);
+      const doctorCookie = login.headers['set-cookie'].find(c => c.startsWith('accessToken=')).split(';')[0];
+      const pacienteId = (await request(app).post('/api/patients').set('Cookie', doctorCookie).send(paciente()).expect(201)).body.data.id;
+
+      await request(app).put(`/api/patients/${pacienteId}`).set('Cookie', doctorCookie).send(paciente({ idDoctor: otroDoctorId })).expect(201);
+
+      const guardado = await Patient.findById(pacienteId).lean();
+      expect(String(guardado.idDoctor)).toBe(doctorId);
+    });
+
+    it('no reemplaza los tratamientos ni las observaciones', async () => {
+      const api = (method, url) => request(app)[method](url).set('Cookie', `accessToken=${accessToken}`);
+      const pacienteId = (await api('post', '/api/patients').send(paciente({ idDoctor: doctorId })).expect(201)).body.data.id;
+      await api('post', `/api/patients/${pacienteId}/treatments`).send({ name: 'Limpieza', dateStart: '2026-01-01', dateEnd: '2026-01-02', status: 'pending' }).expect(200);
+      await api('post', `/api/patients/${pacienteId}/observations`).send({ name: 'Sensibilidad', status: 'pending' }).expect(200);
+
+      // Tienen sus propios endpoints: desde la ficha, una lista vacía borraba la historia clínica
+      await api('put', `/api/patients/${pacienteId}`).send(paciente({ treatments: [], observations: [] })).expect(201);
+
+      const guardado = await Patient.findById(pacienteId).lean();
+      expect(guardado.treatments).toHaveLength(1);
+      expect(guardado.observations).toHaveLength(1);
     });
   });
 

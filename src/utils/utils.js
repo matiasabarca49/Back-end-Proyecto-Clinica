@@ -4,8 +4,9 @@ export const createhash = (password)=>{
     return bcrypt.hashSync(password, bcrypt.genSaltSync(10));
 }
 
+// Asíncrono: bcrypt corre en otro hilo y el servidor sigue atendiendo las demás requests mientras compara
 export const isValidPassword = (userPassword, password) =>{
-    return bcrypt.compareSync(password, userPassword);
+    return bcrypt.compare(password, userPassword);
 }
 
 export const normalizeText = (text) =>{

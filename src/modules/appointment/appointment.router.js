@@ -6,6 +6,7 @@ import { createAppointment, getAppointmentById, getAppointments,updateAppointmen
     getAppointmentOdontogram,
     getAvailability} from './appointment.controller.js';
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
+import { validatePagination } from '../../shared/validations/pagination.validation.js';
 import { validateAppointmentData, validateChangeStatusAppointment, validateGetAppointmets, validateUpdateAppointment, validateUpsertTooth, validateGetOdontogram, validateGetAvailable, validateGetNearest, validateGetAvailability, validateCheckIn } from './appointment.validation.js';
 const { Router } = express;
 const router = new Router();
@@ -19,7 +20,7 @@ const router = new Router();
  * @middleware authRoles Verifica que el usuario tenga el rol adecuado
  * @return {Array} Lista de turnos
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), validateGetAppointmets, getAppointments);
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, validateGetAppointmets, getAppointments);
 
 /**
  * Obtener turnos para el día de hoy

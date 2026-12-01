@@ -35,7 +35,7 @@ export const getPatients = async (req, res, next) => {
 
         let patientsGetted;
         if(!Object.keys(req.query).length){
-            patientsGetted = await patientsService.findAll(filters);
+            patientsGetted = await patientsService.findAll(filters, req.user);
         }else{
 
             const {search, sex, sort, page, limit } = req.query;
@@ -43,7 +43,7 @@ export const getPatients = async (req, res, next) => {
             if(search) filters.search = search;
             if(sex) filters.sex = sex;
 
-            patientsGetted = await patientsService.paginatePatients(filters, limit, page, sort);
+            patientsGetted = await patientsService.paginatePatients(filters, limit, page, sort, req.user);
         }
 
         return res.status(200).json({ success: true, message: "Pacientes obtenidos correctamente", data: patientsGetted})
@@ -63,7 +63,7 @@ export const getPatients = async (req, res, next) => {
 export const getPatientById = async (req, res, next) => {
     try {
         const patientID = req.params.id.trim();
-        const patientGetted = await patientsService.findById(patientID);
+        const patientGetted = await patientsService.findById(patientID, req.user);
 
         return res.status(200).json({ success: true, message:"Paciente obtenido correctamente",data: patientGetted })
             
@@ -83,7 +83,7 @@ export const getPatientById = async (req, res, next) => {
 export const getPatientByQuery = async (req, res, next) => {
     try {
         const { query } = req.query;
-        const patientFounded = await patientsService.searchPaginate(query);
+        const patientFounded = await patientsService.searchPaginate(query, {}, req.user);
         
         return res.status(200).json({ success: true, data: patientFounded })
             
@@ -147,7 +147,7 @@ export const updatePatient = async (req, res, next) => {
     try {
         const patientData = req.body;
         const idPatient = req.params.id.trim();
-        const patientUpdated = await patientsService.update(idPatient, patientData);
+        const patientUpdated = await patientsService.update(idPatient, patientData, req.user);
         
         return res.status(201).json({ success: true, message: "Paciente actualizado" ,data: patientUpdated })
     } catch (error) {

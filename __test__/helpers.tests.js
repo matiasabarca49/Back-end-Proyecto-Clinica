@@ -26,6 +26,14 @@ export const disconnectDB = async () => {
 };
 
 // Limpia colecciones entre tests
+// Borra los contadores de los rate limiters del entorno de test: viven en Redis y quedan entre tests y corridas
+export const clearRateLimits = async () => {
+  const redis = await getRedisClient();
+  for await (const keys of redis.scanIterator({ MATCH: 'rl:test:*' })) {
+    if (keys.length) await redis.del(keys);
+  }
+};
+
 export const clearDB = async () => {
   const collections = mongoose.connection.collections;
   for (const key in collections) {
@@ -65,7 +73,8 @@ export const createAdminToken = (user) => {
   const accessToken = jwt.sign(
     {id: user._id,
       email: user.email,
-      rol: user.rol
+      rol: user.rol,
+      type: 'access'
     },
     process.env.SECRET_SESSIONS,
     {expiresIn: '30m'}

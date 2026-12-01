@@ -6,8 +6,11 @@ dotenv.config({
 }); 
 
 export const requiredEnvVars = {
+    NODE_ENV: process.env.NODE_ENV?.trim() || 'development',
     DATABASE_URL: process.env.DATABASE_URL?.trim(),
     SECRET_SESSIONS: process.env.SECRET_SESSIONS?.trim(),
+    RESET_SECRET: process.env.RESET_SECRET?.trim(),
+    RESET_EXPIRES: process.env.RESET_EXPIRES?.trim() || "15m",
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID?.trim(),
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET?.trim(),
     GOOGLE_CALLBACK_URL: process.env.GOOGLE_CALLBACK_URL?.trim(),
@@ -42,6 +45,12 @@ if( process.env.NODE_ENV !== "test" && !process.env.DATABASE_URL?.trim()){
 
 if( !process.env.SECRET_SESSIONS?.trim()){
     logger.error("Falta la variable de entorno SECRET_SESSIONS");
+    process.exit(1);
+}
+
+// Firma los tokens de recuperación de contraseña: sin ella no hay secreto seguro con el que firmarlos
+if( !process.env.RESET_SECRET?.trim()){
+    logger.error("Falta la variable de entorno RESET_SECRET");
     process.exit(1);
 }
 

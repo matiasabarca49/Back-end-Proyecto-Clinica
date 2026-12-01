@@ -1,7 +1,8 @@
 import expres from 'express';
 import { createPatient, getPatients, getPatientById, deletePatient, updatePatient, getPatientByQuery, getOdontogram, updateTooth, resetOdontogram, addObservation, addTreatment, deleteObservation, deleteTreatment, getPDF } from './patient.controller.js'
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
-import { validateAddObservation, validateAddTooth, validateAddTreatment, validateCreatePatient, validateUpdatePatient } from './patients.validations.js';
+import { validateAddObservation, validateAddTooth, validateAddTreatment, validateCreatePatient, validateGetPatients, validateUpdatePatient } from './patients.validations.js';
+import { validatePagination } from '../../shared/validations/pagination.validation.js';
 const { Router } = expres;
 const router = new Router();
 
@@ -14,7 +15,7 @@ const router = new Router();
  * @middleware authRoles: Verifica que el usuario tenga uno de los roles permitidos
  * @returns {Array} Lista de pacientes
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), getPatients)
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, validateGetPatients, getPatients)
 
 /**
  * Ruta para buscar pacientes. Deprecated. Se recomienda usar la ruta /api/patients 
@@ -56,13 +57,13 @@ router.get("/:patientId/odontogram", authToken, authRoles("admin", "doctor"), ge
 /**
  * Ruta para crear un nuevo paciente.
  * @route POST /patients
- * @access Private(admin, employee)
+ * @access Private(admin, employee, doctor). El doctor crea pacientes propios: queda asignado él mismo
  * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis
- * @middleware authRoles: Verifica que el usuario tenga uno de los roles permitidos (admin, employee)
+ * @middleware authRoles: Verifica que el usuario tenga uno de los roles permitidos (admin, employee, doctor)
  * @validator validateCreatePatient: Valida los datos del paciente antes de crear el registro
  * @returns {Object} El paciente recién creado.
  */
-router.post("/", authToken, authRoles("admin", "employee"), validateCreatePatient, createPatient)
+router.post("/", authToken, authRoles("admin", "employee", "doctor"), validateCreatePatient, createPatient)
 
 /**
  * Ruta para agregar una actualizacion del odotograma de un paciente por su ID.

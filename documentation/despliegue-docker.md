@@ -32,6 +32,7 @@ NODE_ENV=development
 ORIGIN_FRONTEND=<URL_FRONTEND>
 DATABASE_URL=mongodb://<localhost o mongo_clinica>:27017/clinica_odontologica?replicaSet=rs0
 SECRET_SESSIONS=your_secret_sessions_key
+RESET_SECRET=your_secret_reset_key
 PORT=8080
 PORT_REDIS=6379
 HOST_REDIS=<localhost o redis_clinica>

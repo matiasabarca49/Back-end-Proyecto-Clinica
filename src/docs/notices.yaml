@@ -118,6 +118,8 @@ paths:
           schema:
             type: integer
             default: 1
+            minimum: 1
+            maximum: 10000
         - name: limit
           in: query
           required: false
@@ -125,6 +127,8 @@ paths:
           schema:
             type: integer
             default: 10
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: "Avisos paginados obtenidos exitosamente"
@@ -157,6 +161,8 @@ paths:
                         type: boolean
         "404":
           description: "No se encontraron avisos"
+        "400":
+          description: "Parámetros de paginación inválidos (sort, page o limit)"
         "500":
           description: "Error en el servidor"
 

@@ -1,4 +1,4 @@
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import validate from '../../middlewares/validations.middleware.js';
 
 const validatePatients= [
@@ -20,7 +20,13 @@ const validatePatients= [
     .toLowerCase(),
   body('email')
     .notEmpty().withMessage('El email es requerido')
+    // Igual que sex: una lista pasa el isEmail elemento por elemento y el DTO da 500 al hacer toLowerCase
+    .isString().withMessage('Debe ser un email válido').bail()
     .isEmail().withMessage('Debe ser un email válido'),
+  // Opcional: si no viene, se guarda DNI
+  body('typeDNI').optional()
+    .isString().withMessage('El tipo de documento debe ser DNI, LC, LE, CI o Pasaporte').bail()
+    .isIn(["DNI", "LC", "LE", "CI", "Pasaporte"]).withMessage('El tipo de documento debe ser DNI, LC, LE, CI o Pasaporte'),
   body('dni')
     .exists().withMessage('El dni es requerido')
     .notEmpty().withMessage('El dni no puede estar vacío')
@@ -51,6 +57,8 @@ const validatePatients= [
   body('sex')
     .exists().withMessage('El sexo es requerido')
     .notEmpty().withMessage('El sexo no puede estar vacío')
+    // isString antes del isIn: con una lista (["male"]) isIn revisa cada elemento y la deja pasar, y el DTO da 500 al hacer toLowerCase
+    .isString().withMessage('El sexo debe ser "male", "female" u "other"').bail()
     .isIn(["male", "female", "other", "another"]).withMessage('El sexo debe ser "male", "female" u "other"'),
 ];
 
@@ -167,10 +175,21 @@ const validateDentalStatus = [
         .isBoolean().withMessage('El estado de la inscrustración debe ser un booleano'),
 ]
 
+// Filtro del listado: solo los valores que guarda el DTO. isString primero: ?sex[$regex]=.* llega como
+// objeto y, sin esto, se usaba como operador en el filtro de Mongo
+export const validateGetPatients = [
+    query('sex').optional()
+    .isString().withMessage('Sexo inválido').bail()
+    .isIn(['male', 'female', 'another', 'unspecified']).withMessage('Sexo inválido'),
+    validate
+]
+
 export const validateCreatePatient = [
     ...validatePatients,
     
+    // Un doctor no lo manda: el service le asigna su propio id
     body('idDoctor')
+    .if((value, { req }) => req.user?.rol !== 'doctor')
     .exists().withMessage('El ID del doctor es requerido')
     .notEmpty().withMessage('El ID del doctor no puede estar vacío')
     .isMongoId().withMessage('El ID del doctor debe ser un ID de MongoDB válido'),

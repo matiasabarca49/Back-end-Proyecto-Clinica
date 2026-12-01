@@ -100,6 +100,37 @@ export const changePassword = async (req, res, next) =>{
 }
 
 // =======================
+// SOLICITAR RECUPERACIÓN DE CONTRASEÑA
+// =======================
+export const forgotPassword = async (req, res, next) => {
+  try {
+    await authService.forgotPassword(req.body.email);
+
+    // Respuesta genérica para no revelar si el email existe
+    return res.status(200).json({ success: true, data: { message: "Si el email existe, recibirás instrucciones." } });
+
+  } catch (error) {
+    next(error)
+  }
+}
+
+// =======================
+// RESETEAR CONTRASEÑA CON TOKEN
+// =======================
+export const resetPassword = async (req, res, next) => {
+  try {
+    const { token, password } = req.body;
+
+    await authService.resetPassword(token, password);
+
+    return res.status(200).json({ success: true, data: { message: "Contraseña actualizada correctamente" } });
+
+  } catch (error) {
+    next(error)
+  }
+}
+
+// =======================
 // CURRENT USER
 // =======================
 export const currentUser = async (req, res, next) => {

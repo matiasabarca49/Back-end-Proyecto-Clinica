@@ -26,6 +26,8 @@ const patientsSchema = new mongoose.Schema({
     },
     typeDNI:{
         type: String,
+        enum: ["DNI", "LC", "LE", "CI", "Pasaporte"],
+        default: "DNI"
     },
     dni:{
         type: String,
