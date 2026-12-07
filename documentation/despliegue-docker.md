@@ -16,10 +16,11 @@ docker/
 ├── docker-compose.prod.yaml
 ├── docker-compose.services.yaml
 ├── .env.development
-└── .env.production
+├── .env.production
+└── .env.grafana        # solo producción: contraseña del admin de Grafana
 ```
 
-**NOTA:** Debe crear el archivo de variables de entorno manualmente
+**NOTA:** Debe crear los archivos de variables de entorno manualmente
 
 ---
 
@@ -255,6 +256,18 @@ Sus responsabilidades son:
 - Ocultar la infraestructura interna al cliente.
 - Permitir futuras configuraciones de HTTPS, compresión, cache y otras funcionalidades.
 
+Límites por IP (`docker/nginx/nginx.conf`, responden 429):
+
+- **API (`/`):** 20 requests por segundo, con ráfagas de hasta 100.
+- **Socket.IO (`/socket.io/`):** hasta 50 conexiones abiertas a la vez y el mismo cupo de requests
+  que la API (la zona es compartida). Socket.IO atiende antes que Express, así que el límite de la
+  app (`generalLimit`) no lo cubre.
+- **`/api/metrics`:** responde 404 (ver [Acceso a las métricas](#acceso-a-las-métricas)).
+
+Toda la clínica sale por la misma IP pública: los límites son altos a propósito. 50 conexiones tiene
+que cubrir las pestañas abiertas de todas las PCs; si la clínica crece y alguna pestaña deja de
+recibir notificaciones en tiempo real, revisar este número.
+
 El balanceo de carga utiliza Sticky Sessions. Una vez que un cliente es enviado a una instancia del backend, intentamos que las siguientes solicitudes de ese cliente vuelvan a esa misma instancia.
 
 ### API Node.js
@@ -363,6 +376,52 @@ scrape_configs:
 
 ```
 
+#### Acceso a las métricas
+
+`/api/metrics` no pide autenticación: se protege por red.
+
+* Prometheus no publica puertos: solo se alcanza dentro de la red de Docker.
+* Desde afuera todo entra por Nginx, y Nginx responde **404** a `/api/metrics` (sin distinguir mayúsculas), así que la ruta nunca llega a la API.
+* Prometheus no pasa por Nginx: consulta `app_node_1:8080` y `app_node_2:8080` directo por la red interna.
+
+```
+Internet ──► Nginx :80 ──► /api/metrics ──► 404
+
+Prometheus ──► app_node_X:8080/api/metrics ──► 200 (red interna de Docker)
+```
+
+### Grafana
+
+Grafana muestra los datos de Prometheus en dashboards. Como expone la misma información que `/api/metrics`, tampoco es accesible desde afuera.
+
+* El puerto se publica solo en el propio servidor: `127.0.0.1:3000:3000`. No pasa por Nginx.
+* Para usarlo desde otra máquina, abrir un túnel SSH y entrar a `http://localhost:3000`:
+
+```bash
+ssh -L 3000:localhost:3000 usuario@servidor
+```
+
+#### Contraseña del admin: crear `docker/.env.grafana`
+
+**Antes de levantar producción hay que crear el archivo `docker/.env.grafana`** (junto al compose: los comandos se corren desde `docker/`). Sin él no funciona ningún comando de `docker compose` sobre `docker-compose.prod.yaml` (`up`, `down`, `logs`, `exec`). Contiene solo la contraseña del admin de Grafana:
+
+```env
+GF_SECURITY_ADMIN_PASSWORD=<CONTRASEÑA_SEGURA>
+```
+
+```bash
+chmod 600 docker/.env.grafana
+```
+
+* La variable tiene que tener valor: si falta o está vacía, Grafana arranca con `admin`/`admin` sin avisar.
+* Es un archivo aparte de `.env.production` para que Grafana no reciba los secretos de la API (JWT, email, base de datos).
+* Está ignorado por git (`.env.*`): no se sube al repositorio.
+* Grafana usa esta variable **solo la primera vez**, cuando crea su base en el volumen `grafana_data`. Si el volumen ya existe (un servidor ya desplegado), cambiarla en el archivo no tiene efecto y sigue la contraseña anterior (`admin`/`admin` si nunca se cambió): se cambia desde Grafana o con:
+
+```bash
+docker compose -f docker-compose.prod.yaml exec grafana grafana cli admin reset-admin-password <NUEVA_CONTRASEÑA>
+```
+
 ## Alta disponibilidad
 
 La infraestructura incorpora mecanismos básicos de alta disponibilidad:
@@ -385,6 +444,8 @@ docker/.env.production
 ```
 DATABASE_URL=mongodb://mongo_primary:27017,mongo_secondary_1:27017,mongo_secondary_2:27017/clinica_odontologica?replicaSet=rs0
 ```
+
+Además, Grafana necesita su propio archivo `docker/.env.grafana` (ver [Grafana](#grafana)).
 
 ---
 

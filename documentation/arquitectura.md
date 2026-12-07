@@ -141,6 +141,26 @@ Proceso:
 5. En cada request posterior el servidor valida el token para autorizar el acceso a recursos protegidos
 6. El usuario puede solicitar un nuevo token de acceso siempre y cuando el token de refresco sea válido.
 
+### Tiempo real (Socket.IO)
+
+Las conexiones de Socket.IO se autentican con la misma cookie `accessToken`, en dos pasos
+(`src/config/socket.config.js`):
+
+1. **Handshake (`allowRequest`):** antes de crear la conexión se verifica solo la firma del
+   access token, aunque haya vencido hace menos de 7 días (lo que dura el refresh token),
+   sin consultar Redis. Sin cookie, con un token inventado o
+   con un refresh token, responde 403 y no se crea nada en memoria.
+2. **Conexión (`io.use`):** se verifica el vencimiento y que la sesión exista en Redis. Si falla,
+   el cliente recibe `connect_error` con el mensaje `TOKEN_EXPIRED`.
+
+El token vencido pasa el paso 1 a propósito: el front escucha `connect_error`, y ante
+`TOKEN_EXPIRED` refresca la sesión y reconecta. Si se rechazara en el handshake, el cliente
+recibiría un error genérico (`xhr poll error` / `websocket error`) y no podría distinguirlo.
+Cambiar este mensaje o mover la verificación del vencimiento al handshake requiere cambiar el front.
+
+Una vez conectado, el usuario entra a una sala según su rol: `reception` (admin y employee),
+`doctor:<id>` y `dashboard`.
+
 ---
 
 ## 5. Infraestructura

@@ -257,7 +257,7 @@ export const sendPasswordResetEmail = async (email, name, token, expiresIn = "15
     </details>
   `;
 
-  return await sendEmail({
+  return await emailQueue.add("sendEmail", {
     to: email,
     subject: "🔐 Recuperación de contraseña",
     html: emailTemplate(content, COLORS.primary),
@@ -291,7 +291,7 @@ export const sendPasswordUpdatedEmail = async (email, name) => {
     </div>
   `;
 
-  return await sendEmail({
+  return await emailQueue.add("sendEmail", {
     to: email,
     subject: "✅ Contraseña actualizada",
     html: emailTemplate(content, COLORS.success),

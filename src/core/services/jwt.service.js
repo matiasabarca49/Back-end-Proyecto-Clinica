@@ -27,6 +27,16 @@ export const generateTokens = (user) => {
     return { accessToken, refreshToken };
 };
 
+// Firma válida de un access token, aunque haya vencido hace menos de 7 días (lo que dura el refresh):
+// mientras el front pueda refrescar, tiene que llegar a io.use y recibir TOKEN_EXPIRED. No consulta Redis
+export function isSignedAccessToken(accessToken) {
+    try {
+        return jwt.verify(accessToken, secretKey, { clockTolerance: 7 * 24 * 60 * 60 }).type === 'access';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Verificar token de acceso
  * 

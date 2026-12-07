@@ -216,7 +216,7 @@ paths:
   /api/sessions/reset-password:
     post:
       summary: "Restablecer contraseña"
-      description: "Guarda la nueva contraseña usando el token de recuperación recibido por email. No acepta ninguna de las últimas 5 contraseñas del usuario. Deja mustChangePassword en false y envía un email de confirmación"
+      description: "Guarda la nueva contraseña usando el token de recuperación recibido por email. La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo, y no puede ser ninguna de las últimas 5 del usuario. Deja mustChangePassword en false y envía un email de confirmación"
       tags:
         - Authorization
       requestBody:
@@ -237,7 +237,7 @@ paths:
                   type: string
                   format: password
                   description: "Nueva contraseña"
-                  example: "newSecurePassword123"
+                  example: "NuevaClave123!"
       responses:
         "200":
           description: "Contraseña actualizada correctamente"
@@ -256,13 +256,67 @@ paths:
                         type: string
                         example: "Contraseña actualizada correctamente"
         "400":
-          description: "Token o contraseña faltantes o que no son texto (ValidationErrorResponse). Token inválido o expirado, también si el usuario no existe o fue dado de baja; o contraseña ya usada (ErrorResponse)"
+          description: "Token o contraseña faltantes, que no son texto o contraseña débil (ValidationErrorResponse). Token inválido o expirado, también si el usuario no existe o fue dado de baja; o contraseña ya usada (ErrorResponse)"
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/ValidationErrorResponse"
                   - $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Error en el servidor"
+
+  /api/sessions/change-password:
+    patch:
+      summary: "Cambiar la contraseña"
+      description: "Cambia la contraseña del usuario logueado. Pide la actual, y la nueva debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo. No acepta ninguna de las últimas 5 contraseñas. Deja mustChangePassword en false. Límite: 5 intentos fallidos por hora por usuario"
+      tags:
+        - Authorization
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - currentPassword
+                - newPassword
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  example: "Admin123!"
+                newPassword:
+                  type: string
+                  format: password
+                  example: "NuevaClave123!"
+      responses:
+        "200":
+          description: "Contraseña cambiada. Devuelve el usuario, sin el hash ni el historial"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: "#/components/schemas/UserResponse"
+        "400":
+          description: "Campos faltantes, que no son texto o contraseña nueva débil (ValidationErrorResponse); o contraseña ya usada (ErrorResponse)"
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ValidationErrorResponse"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "Sin sesión, contraseña actual incorrecta, o la nueva es igual a la actual"
+        "429":
+          description: "Más de 5 intentos fallidos en la hora"
         "500":
           description: "Error en el servidor"
 

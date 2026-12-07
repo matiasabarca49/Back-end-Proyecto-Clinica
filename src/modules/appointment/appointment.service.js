@@ -895,12 +895,17 @@ async finalize(appointmentID, user) {
    * Cache
    */
 
-  //Obtener de Cache
+  //Obtener de Cache. Si Redis falla se trata como cache vacío: findToday lee de la DB
   async getCacheAppointment(isDoctor = false, doctorID = null){
     const todayString = getTodaySTR()
-    const cachedAppointments = await this.cacheService.get(
-      `appointments:${todayString}`,
-    );
+    let cachedAppointments;
+
+    try {
+      cachedAppointments = await this.cacheService.get(`appointments:${todayString}`);
+    } catch (error) {
+      logger.error({ message: "Error al leer el cache de turnos de hoy", error: error.message, stack: error.stack });
+      return null;
+    }
 
     if(!cachedAppointments) {
       return null
@@ -919,15 +924,16 @@ async finalize(appointmentID, user) {
     return cachedAppointments;
   }
 
-  //Guardar en Cache
+  //Guardar en Cache. findToday no lo espera: un fallo de Redis se registra acá
+  // en vez de quedar como promesa rechazada sin manejar (tiraría el proceso)
   async saveCacheAppointment(appointments){
     const todayString = getTodaySTR()
-    
-    await this.cacheService.set(
-      `appointments:${todayString}`,
-      appointments,
-      600,
-    ); //600 segundos = 10 minutos
+
+    try {
+      await this.cacheService.set(`appointments:${todayString}`, appointments, 600); //600 segundos = 10 minutos
+    } catch (error) {
+      logger.error({ message: "Error al guardar el cache de turnos de hoy", error: error.message, stack: error.stack });
+    }
   }
 
   // Borrar turnos del cache. Los llamadores no lo esperan: un fallo de Redis se registra

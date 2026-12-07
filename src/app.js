@@ -27,7 +27,7 @@ import cors from 'cors'
 app.use(cors({
     optionsSuccessStatus: 200,
     credentials: true,
-    origin: process.env.ORIGIN_FRONTEND || "http://localhost:5173"
+    origin: requiredEnvVars.ORIGIN_FRONTEND
 }))
 
 //Utilizacion de Cookies

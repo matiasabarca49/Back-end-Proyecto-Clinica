@@ -10,7 +10,10 @@ class MongoManager {
     async connect() {
         
         try {
-            await mongoose.connect(this.url);
+            await mongoose.connect(this.url, {
+                // Con Mongo caído, cuánto espera cada operación antes de fallar (por defecto 30 s)
+                serverSelectionTimeoutMS: 10000
+            });
 
             this.setupListeners();
 
@@ -22,11 +25,14 @@ class MongoManager {
                 stack: err.stack
             });
 
-            process.exit(1);
+            // Quien llama decide qué hacer (server.js cierra lo abierto y sale)
+            throw err;
         }
     }
 
     async disconnect() {
+        // Cierre pedido: el listener 'disconnected' no lo tiene que loguear como error
+        this.closing = true;
         try {
             await mongoose.disconnect();
             logger.info("Desconectado de MongoDB");
@@ -46,6 +52,7 @@ class MongoManager {
         });
 
         mongoose.connection.on("disconnected", () => {
+            if (this.closing) return;
             logger.error("MongoDB se ha desconectado inesperadamente.");
         });
 

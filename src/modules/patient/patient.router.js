@@ -15,7 +15,7 @@ const router = new Router();
  * @middleware authRoles: Verifica que el usuario tenga uno de los roles permitidos
  * @returns {Array} Lista de pacientes
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, validateGetPatients, getPatients)
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination(), validateGetPatients, getPatients)
 
 /**
  * Ruta para buscar pacientes. Deprecated. Se recomienda usar la ruta /api/patients 

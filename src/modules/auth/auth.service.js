@@ -219,9 +219,13 @@ class AuthService {
 
         const token = jwt.sign({ id: user._id }, RESET_SECRET, { expiresIn: RESET_EXPIRES })
 
-        const sent = await sendPasswordResetEmail(user.email, user.name, token, RESET_EXPIRES)
-        // No se informa al usuario para no revelar que el email existe
-        if (!sent) logger.error({ message: "No se pudo enviar el email de recuperación", user: user._id.toString() })
+        // Se encola en vez de esperar al SMTP: si la respuesta tardara solo cuando el email existe, el tiempo lo delataría
+        try {
+            await sendPasswordResetEmail(user.email, user.name, token, RESET_EXPIRES)
+        } catch (error) {
+            // No se informa al usuario para no revelar que el email existe
+            logger.error({ message: "No se pudo encolar el email de recuperación", user: user._id.toString(), error: error.message })
+        }
     }
 
     async resetPassword(token, password) {

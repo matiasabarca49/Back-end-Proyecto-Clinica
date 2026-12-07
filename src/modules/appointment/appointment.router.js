@@ -20,7 +20,7 @@ const router = new Router();
  * @middleware authRoles Verifica que el usuario tenga el rol adecuado
  * @return {Array} Lista de turnos
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, validateGetAppointmets, getAppointments);
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination(1000), validateGetAppointmets, getAppointments);
 
 /**
  * Obtener turnos para el día de hoy

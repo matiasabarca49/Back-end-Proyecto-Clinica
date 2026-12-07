@@ -4,12 +4,8 @@ export default class CacheService {
     
     async set(key, value, ttlSeconds) {
         const redisInstance = await getRedisClient()
-        await redisInstance.set(
-            key, 
-            JSON.stringify(value),
-            'EX',
-            ttlSeconds
-        );
+        // node-redis 5 toma las opciones como objeto: con 'EX', ttl sueltos la key quedaba sin vencimiento
+        await redisInstance.set(key, JSON.stringify(value), { EX: ttlSeconds });
     }
 
     async get(key) {

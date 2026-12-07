@@ -181,8 +181,12 @@ services:
   grafana:
     image: grafana/grafana:latest
     restart: unless-stopped
+    # Contraseña del admin (GF_SECURITY_ADMIN_PASSWORD): archivo aparte para no pasarle los secretos de la API
+    env_file:
+      - .env.grafana
     ports:
-      - "3000:3000"
+      # Solo desde el propio servidor: se accede con un túnel SSH (ssh -L 3000:localhost:3000 usuario@servidor)
+      - "127.0.0.1:3000:3000"
     volumes:
       - grafana_data:/var/lib/grafana
     depends_on:

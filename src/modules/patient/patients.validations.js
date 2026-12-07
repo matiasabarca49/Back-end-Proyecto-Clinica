@@ -178,7 +178,8 @@ const validateDentalStatus = [
 // Filtro del listado: solo los valores que guarda el DTO. isString primero: ?sex[$regex]=.* llega como
 // objeto y, sin esto, se usaba como operador en el filtro de Mongo
 export const validateGetPatients = [
-    query('sex').optional()
+    // values: 'falsy': ?sex= (vacío) se trata como si no viniera; el controller ya lo ignora con if(sex)
+    query('sex').optional({ values: 'falsy' })
     .isString().withMessage('Sexo inválido').bail()
     .isIn(['male', 'female', 'another', 'unspecified']).withMessage('Sexo inválido'),
     validate

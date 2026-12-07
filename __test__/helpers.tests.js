@@ -85,5 +85,5 @@ export const createAdminToken = (user) => {
 // Crear sesión activa en Redis para el usuario admin
 export const createAdminSession = async (user) => {
   const redisClient = await getRedisClient();
-  await redisClient.set(`session:${user._id}`, 'active', 'EX', 3600); // Sesión activa por 1 hora
+  await redisClient.set(`session:${user._id}`, 'active', { EX: 3600 }); // Sesión activa por 1 hora
 };

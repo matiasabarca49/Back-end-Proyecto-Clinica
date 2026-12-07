@@ -15,6 +15,8 @@ export const redisQueue = new Redis({
 // Cierra la conexión de la cola. Sin esto el proceso queda vivo (ej: Jest no termina al correr un solo archivo)
 export const closeRedisQueue = async () => {
   if (redisQueue.status === "end") return;
-  await redisQueue.quit();
+  // quit() espera los comandos pendientes de BullMQ: con Redis caído no terminaba nunca
+  if (redisQueue.status === "ready") await redisQueue.quit();
+  else redisQueue.disconnect();
   logger.info("Redis de colas cerrado");
 };

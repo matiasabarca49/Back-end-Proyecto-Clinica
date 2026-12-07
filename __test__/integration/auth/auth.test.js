@@ -165,6 +165,23 @@ describe('Límite de intentos de login', () => {
 
 describe('POST /api/sessions/forgot-password', () => {
 
+  beforeEach(async () => {
+    await clearDB();
+  });
+
+  it('encola el email con el link de recuperación en vez de enviarlo en la request', async () => {
+    // Enviado por SMTP dentro de la request, la respuesta tardaba solo si el email existía
+    await createAdminUser();
+
+    await request(app).post('/api/sessions/forgot-password').send({ email: 'admin@test.com' }).expect(200);
+
+    // Incluye 'failed': si hay un worker corriendo en el mismo Redis (ej: pnpm dev) puede tomar el job antes
+    const jobs = await emailQueue.getJobs(['waiting', 'active', 'completed', 'failed', 'delayed']);
+    const job = jobs.find(j => j.data.to === 'admin@test.com' && j.data.html.includes('/reset-password?token='));
+    expect(job).toBeDefined();
+    await job.remove();
+  });
+
   it('responde 429 en la sexta solicitud de la hora, aunque todas respondan 200', async () => {
     // Siempre responde 200 para no revelar qué emails existen: el límite tiene que contar también esas respuestas
     // Un email distinto por pedido: así el que corta es el límite por IP y no el de cada cuenta
@@ -219,6 +236,21 @@ describe('PATCH /api/sessions/change-password', () => {
     const saved = await User.findById(admin._id).lean();
     expect(saved.password).toBe(admin.password);
   });
+
+  it('rechaza una contraseña nueva débil o que no es texto, sin cambiar la actual', async () => {
+    const admin = await createAdminUser();
+    const accessToken = createAdminToken(admin);
+    await createAdminSession(admin);
+    const change = (body) => request(app).patch('/api/sessions/change-password').set('Cookie', `accessToken=${accessToken}`).send(body);
+
+    // Antes de la validación, un objeto llegaba a bcrypt y daba 500
+    await change({ currentPassword: { $ne: 1 }, newPassword: 'NuevaClave123!' }).expect(400);
+    // Débil: aunque la contraseña actual sea correcta, no se guarda
+    await change({ currentPassword: 'Admin123!', newPassword: 'debil' }).expect(400);
+
+    const saved = await User.findById(admin._id).lean();
+    expect(saved.password).toBe(admin.password);
+  });
 });
 
 
@@ -232,13 +264,15 @@ describe('POST /api/sessions/reset-password', () => {
     await clearDB();
   });
 
-  it('guarda la nueva contraseña sin tocar el rol y rechaza una ya usada', async () => {
+  it('guarda la nueva contraseña sin tocar el rol y rechaza una ya usada o débil', async () => {
     // createAdminUser crea el usuario con la contraseña 'Admin123!'; el historial la incluye, como al crear un usuario
     const admin = await createAdminUser();
     await User.updateOne({ _id: admin._id }, { passwordHistory: [admin.password] });
 
     const reused = await reset(resetToken(admin), 'Admin123!').expect(400);
     expect(reused.body.error.message).toBe('La contraseña ya se usó antes');
+    // Débil: con un token válido, igual no se guarda
+    await reset(resetToken(admin), 'debil').expect(400);
 
     await reset(resetToken(admin), 'NuevaClave123!').expect(200);
 

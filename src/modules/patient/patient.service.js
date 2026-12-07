@@ -12,6 +12,9 @@ import { DoctorsService } from "../doctor/index.js";
 
 const doctorsService = new DoctorsService();
 
+// Tiempo máximo para que el microservicio de PDF genere y devuelva el archivo
+const PDF_TIMEOUT_MS = 10000;
+
 class PatientsService extends BaseService {
 
     constructor() {
@@ -147,7 +150,9 @@ class PatientsService extends BaseService {
                    headers: {
                        "Content-Type": "application/json"
                    },
-                   body: JSON.stringify(patient)
+                   body: JSON.stringify(patient),
+                   // Tope total de 10 s (incluye leer el PDF): si el microservicio no termina a tiempo, la request falla con 500
+                   signal: AbortSignal.timeout(PDF_TIMEOUT_MS)
                }
            );
         }catch(error){

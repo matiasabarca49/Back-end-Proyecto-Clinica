@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import app from '../../../src/app.js';
@@ -5,6 +6,9 @@ import { Appointment } from '../../../src/modules/appointment/appointment.model.
 import { Doctor } from '../../../src/modules/doctor/doctor.model.js';
 import { Patient } from '../../../src/modules/patient/patient.model.js';
 import { clearDB, createAdminSession, createAdminToken, createAdminUser } from '../../../__test__/helpers.tests.js';
+import CacheService from '../../../src/core/services/cache.service.js';
+import { getRedisClient } from '../../../src/config/redis.config.js';
+import { getTodaySTR } from '../../../src/utils/dates.helper.js';
 
 // Fechas fijas de noviembre de 2026: 01 domingo, 02 lunes, 04 miércoles, 07 sábado
 const MONDAY = '2026-11-02';
@@ -429,6 +433,73 @@ describe('GET /api/appointments/availability', () => {
     expect(days[MONDAY]).toEqual({ date: MONDAY, status: 'available', total: 18, occupied: 2, free: 16 });
     expect(days['2026-11-04']).toEqual({ date: '2026-11-04', status: 'available', total: 8, occupied: 0, free: 8 });
     expect(days['2026-11-07']).toEqual({ date: '2026-11-07', status: 'full', total: 8, occupied: 8, free: 0 });
+  });
+});
+
+describe('GET /api/appointments/today (cache)', () => {
+
+  const todayKey = () => `appointments:${getTodaySTR()}`;
+
+  const getToday = () => request(app)
+    .get('/api/appointments/today')
+    .set('Cookie', `accessToken=${adminToken}`);
+
+  // Turno de hoy guardado directo en la DB, sin pasar por la invalidación del cache
+  const createTodayAppointment = () => Appointment.create({
+    date: getTodaySTR(), slots: [600], duration: 30, typeAppointment: 'consulta',
+    doctorID: doctorId, patientID: patientId, status: 'confirmed',
+  });
+
+  // Los tests usan el Redis real: el cache de hoy quedaría entre tests y corridas
+  beforeEach(async () => {
+    const redis = await getRedisClient();
+    await redis.del(todayKey());
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    const redis = await getRedisClient();
+    await redis.del(todayKey());
+  });
+
+  it('con cache devuelve lo cacheado y no consulta la DB', async () => {
+    await createTodayAppointment();
+    const cached = { docs: [{ id: 'turno-cacheado' }], totalDocs: 1, page: 1 };
+    const redis = await getRedisClient();
+    await redis.set(todayKey(), JSON.stringify(cached), { EX: 60 });
+
+    const res = await getToday().expect(200);
+
+    expect(res.body.data).toEqual(cached);
+  });
+
+  it('sin cache lee los turnos de hoy de la DB', async () => {
+    const appointment = await createTodayAppointment();
+
+    const res = await getToday().expect(200);
+
+    expect(res.body.data.docs.map(doc => doc.id)).toEqual([appointment.id]);
+  });
+
+  it('guarda los turnos de hoy en cache con vencimiento de 10 minutos', async () => {
+    await getToday().expect(200);
+
+    // Mismo cliente de Redis que el service: el TTL se ejecuta después del SET que dejó findToday
+    const redis = await getRedisClient();
+    const ttl = await redis.ttl(todayKey());
+
+    expect(ttl).toBeGreaterThan(590);
+    expect(ttl).toBeLessThanOrEqual(600);
+  });
+
+  it('con Redis fallando lee los turnos de hoy de la DB', async () => {
+    const appointment = await createTodayAppointment();
+    jest.spyOn(CacheService.prototype, 'get').mockRejectedValue(new Error('Redis caído'));
+    jest.spyOn(CacheService.prototype, 'set').mockRejectedValue(new Error('Redis caído'));
+
+    const res = await getToday().expect(200);
+
+    expect(res.body.data.docs.map(doc => doc.id)).toEqual([appointment.id]);
   });
 });
 

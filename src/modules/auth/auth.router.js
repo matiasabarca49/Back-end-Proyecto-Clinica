@@ -2,7 +2,7 @@ import express from 'express';
 import { currentUser, disconnectUser, loginUser,verify2FA,loginUser2fa, changePassword, refreshToken, forgotPassword, resetPassword } from './auth.controller.js';
 import { authRefreshToken, authToken} from '../../middlewares/auth.middlewares.js';
 import { changePasswordLimit, forgotPasswordAccountLimit, forgotPasswordLimit, loginAccountLimit, loginLimit, refreshTokenLimit, resetPasswordLimit, twoFactorCodeLimit, twoFactorDailyLimit, twoFactorIpLimit } from '../../middlewares/rateLimit.middleware.js';
-import { validateForgotPassword, validateLogin, validateLogin2fa, validateResetPassword, validateVerify2fa } from './auth.validation.js';
+import { validateChangePassword, validateForgotPassword, validateLogin, validateLogin2fa, validateResetPassword, validateVerify2fa } from './auth.validation.js';
 
 const { Router } = express;
 const router = new Router();
@@ -86,7 +86,8 @@ router.post("/reset-password", resetPasswordLimit, validateResetPassword, resetP
  * @Limit changePasswordLimit 5 intentos fallidos por hora por usuario
  * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis
 */
-router.patch("/change-password", authToken, changePasswordLimit, changePassword)
+// Valida antes del limiter: un body mal armado o una contraseña débil (400) no gasta intentos; solo cuenta la actual incorrecta (401)
+router.patch("/change-password", authToken, validateChangePassword, changePasswordLimit, changePassword)
 
 
 export default router;

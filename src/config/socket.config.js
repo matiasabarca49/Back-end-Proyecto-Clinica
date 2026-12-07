@@ -1,15 +1,26 @@
 import { Server } from 'socket.io'
-import { verifyAccessToken } from '../core/services/jwt.service.js';
+import { isSignedAccessToken, verifyAccessToken } from '../core/services/jwt.service.js';
 import cookie from "cookie";
 import { AppError } from '../core/exceptions/index.js';
 import logger from '../core/logger/logger.js';
+import { requiredEnvVars } from './env.config.js';
 
 let io;
 
 export const setupSocket = (server) =>{
      io = new Server(server, {
-        //Definimos el CORS para permitir conexiones desde cualquier origen
-        cors: { origin: process.env.ORIGIN_FRONTEND, credentials: true } 
+        // Mismo origen que el CORS de Express
+        cors: { origin: requiredEnvVars.ORIGIN_FRONTEND, credentials: true },
+        // El cliente no emite eventos: solo manda la conexión y los pong. El default es 1 MB por mensaje
+        maxHttpBufferSize: 1e4,
+        // Una conexión que no termina de autenticarse se cierra a los 10 s (el default es 45)
+        connectTimeout: 10000,
+        // Sin un access token firmado por el servidor no se crea la conexión en memoria.
+        // Vencido sí pasa: io.use responde TOKEN_EXPIRED y el front refresca la sesión
+        allowRequest: (req, callback) => {
+            const { accessToken } = cookie.parse(req.headers.cookie || "");
+            callback(null, isSignedAccessToken(accessToken));
+        }
     });
 
     //Middleware de conexion
@@ -55,6 +66,11 @@ export const setupSocket = (server) =>{
     });
     
 }
+
+// Desconecta los sockets y cierra el servidor HTTP: deja de aceptar requests y espera las que están en curso
+export const closeSocket = async () => {
+    if (io) await io.close();
+};
 
 export const getIO = () =>{
     if(!io) throw new AppError("La instancia no existe")

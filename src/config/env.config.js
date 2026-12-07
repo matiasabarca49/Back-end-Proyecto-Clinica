@@ -11,6 +11,7 @@ export const requiredEnvVars = {
     SECRET_SESSIONS: process.env.SECRET_SESSIONS?.trim(),
     RESET_SECRET: process.env.RESET_SECRET?.trim(),
     RESET_EXPIRES: process.env.RESET_EXPIRES?.trim() || "15m",
+    ORIGIN_FRONTEND: process.env.ORIGIN_FRONTEND?.trim() || "http://localhost:5173",
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID?.trim(),
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET?.trim(),
     GOOGLE_CALLBACK_URL: process.env.GOOGLE_CALLBACK_URL?.trim(),

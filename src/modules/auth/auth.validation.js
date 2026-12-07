@@ -58,7 +58,28 @@ export const validateResetPassword = [
   body('password')
     .exists().withMessage('La contraseña es requerida')
     .notEmpty().withMessage('La contraseña no puede estar vacía')
-    .isString().withMessage('La contraseña debe ser un texto'),
+    .isString().withMessage('La contraseña debe ser un texto')
+    .bail()
+    // Misma regla que al crear el usuario: 8 caracteres o más, mayúscula, minúscula, número y símbolo
+    .isStrongPassword().withMessage('La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo'),
+
+  validate
+];
+
+// Sin esto, un valor que no es texto llegaba a bcrypt, que lanza: 500 en vez de 400
+export const validateChangePassword = [
+  body('currentPassword')
+    .exists().withMessage('La contraseña actual es requerida')
+    .notEmpty().withMessage('La contraseña actual no puede estar vacía')
+    .isString().withMessage('La contraseña actual debe ser un texto'),
+
+  body('newPassword')
+    .exists().withMessage('La contraseña nueva es requerida')
+    .notEmpty().withMessage('La contraseña nueva no puede estar vacía')
+    .isString().withMessage('La contraseña nueva debe ser un texto')
+    .bail()
+    // Misma regla que al crear el usuario: 8 caracteres o más, mayúscula, minúscula, número y símbolo
+    .isStrongPassword().withMessage('La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo'),
 
   validate
 ];

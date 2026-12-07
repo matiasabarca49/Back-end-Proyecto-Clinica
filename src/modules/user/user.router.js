@@ -16,7 +16,7 @@ const router = new Router();
  * @middleware authToken, authRoles
  * @returns {Array} Lista de usuarios.
  */
-router.get("/", authToken, authRoles("admin"), validatePagination, validateGetUsers, getUsers)
+router.get("/", authToken, authRoles("admin"), validatePagination(), validateGetUsers, getUsers)
 
 /**
  * @route GET /api/users/{id}

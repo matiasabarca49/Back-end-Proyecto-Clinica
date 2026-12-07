@@ -30,12 +30,19 @@ export async function getRedisClient() {
 
 async function connectRedis() {
 
+    // Pasa a true con la primera conexión: desde ahí, si Redis se cae, se reintenta siempre en segundo plano
+    let connected = false;
+
     //Usamos la función importada 'createClient'
     const client = createClient({
+        // Con Redis caído los comandos fallan al instante en vez de quedar encolados (la request quedaba colgada)
+        disableOfflineQueue: true,
         socket: {
             host: process.env.HOST_REDIS || '127.0.0.1',
             port: process.env.PORT_REDIS || 6379,
-            connectTimeout: 5000
+            connectTimeout: 5000,
+            // Al arrancar se rinde tras 3 reintentos y connect() falla; una vez conectado, no se rinde nunca
+            reconnectStrategy: (retries, cause) => (!connected && retries >= 3) ? cause : Math.min(retries * 100, 2000)
         }
     });
 
@@ -52,6 +59,7 @@ async function connectRedis() {
     });
 
     client.on("ready", () => {
+        connected = true;
         logger.info("Redis conectado");
     });
 
@@ -66,20 +74,24 @@ async function connectRedis() {
             error: error.message,
             stack: error.stack
         });
-        await client.destroy(); // El cliente que falló todavía no es redisClientInstance: closeRedis no lo cerraría
-        
-        process.exit(1);
+        // El cliente que falló todavía no es redisClientInstance: closeRedis no lo cerraría.
+        // Si se rindió la estrategia de reconexión ya está cerrado, y destroy() lanzaría
+        if (client.isOpen) client.destroy();
+
+        // En el arranque, server.js corta el proceso; en runtime, la request falla con error
+        throw error;
     }
 }
 
 export const closeRedis = async () => {
   if (redisClientInstance) {
-    await redisClientInstance.quit();
+    // close() espera los comandos en curso sin mandarle QUIT a Redis: quit() quedaba colgado si Redis estaba caído
+    await redisClientInstance.close();
     redisClientInstance = null;
     logger.info("Redis cerrado");
   }
   else{
-    logger.error("No hay una instancia de Redis para cerrar.");
+    logger.error("No se pudo cerrar Redis. Verifica que esté activo.");
   }
 };
 

@@ -9,7 +9,8 @@ const isDoctorRol = (value, { req }) =>
 // Filtro del listado: solo los roles del modelo. isString primero: ?rol[$ne]=x llega como objeto y,
 // sin esto, se usaba como operador en el filtro de Mongo
 export const validateGetUsers = [
-  query('rol').optional()
+  // values: 'falsy': ?rol= (vacío) se trata como si no viniera; el service ya lo ignora con if(rol)
+  query('rol').optional({ values: 'falsy' })
     .isString().withMessage('Rol inválido').bail()
     .isIn(['admin', 'doctor', 'employee', 'dashboard']).withMessage('Rol inválido'),
   validate

@@ -16,7 +16,7 @@ const router = new Router();
  * @middleware authRoles("Permisos de roles") Verifica los roles permitidos para acceder a la ruta
  * @returns {Array} Lista de doctores
  */
-router.get("/", authToken, authRoles("admin", "employee"), validatePagination, getDoctors);
+router.get("/", authToken, authRoles("admin", "employee"), validatePagination(), getDoctors);
 
 /**
  * Obtener horarios de doctores

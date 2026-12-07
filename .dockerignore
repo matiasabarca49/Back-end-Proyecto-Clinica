@@ -5,6 +5,8 @@ coverage
 dist
 .vscode
 .env
+# .env.development y cualquier otro: si no, COPY . . los mete en la imagen de producción
+.env.*
 npm-debug.log
 pnpm-debug.log
 logs

@@ -19,7 +19,7 @@ const router = express.Router();
  * @route GET /notices
  * @returns {Array} Lista de avisos
  */
-router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination, getNotices);
+router.get("/", authToken, authRoles("admin", "employee", "doctor"), validatePagination(), getNotices);
 
 
 /**
