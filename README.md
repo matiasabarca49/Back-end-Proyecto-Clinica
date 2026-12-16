@@ -14,6 +14,7 @@ El sistema permite gestionar:
 - Gestión de turnos en tiempo real, con control de disponibilidad y seguimiento con calendario.
 - Historia clínica digital y en archivo PDF con odontograma.
 - Administración de usuarios del sistema.
+- Gestión de la clínica con un asistente de IA.
 
 ## Características principales
 
@@ -58,6 +59,20 @@ Esta organización permite que cada funcionalidad sea independiente y cohesiva, 
 El sistema permite exportar la historia clínica de un paciente en formato PDF.
 
 La generación del documento se realiza mediante un microservicio independiente desarrollado con **Python + FastAPI + ReportLab**, al que el backend principal se comunica mediante HTTP.
+
+---
+
+## Asistente de IA
+
+Asistente que responde consultas en lenguaje natural y prepara tareas para que el personal las revise y confirme.
+
+* **Consultas:** pacientes, profesionales, turnos y horarios libres.
+* **Preparación de turnos y pacientes nuevos**, y de cambios de turno (día, hora o profesional).
+* **Preparación de la descarga de la historia clínica en PDF.**
+
+El asistente nunca escribe en la base de datos ni ve datos clínicos. Su arquitectura (Gateway, Adapter y Factory) está pensada para integrar distintos proveedores de IA; hoy utiliza Google Gemini.
+
+Más información en la [documentación del módulo de IA](documentation/ia.md).
 
 ---
 
@@ -122,6 +137,7 @@ Para obtener información detallada sobre el proyecto, consulte la documentació
 - [Casos de uso](documentation/casos-de-uso.md)
 - [Instalación y configuración](documentation/instalacion.md)
 - [Despliegue con Docker](documentation/despliegue-docker.md)
+- [Módulo de IA](documentation/ia.md)
 
 # Trabajo del equipo
 

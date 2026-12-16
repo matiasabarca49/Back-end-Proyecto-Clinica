@@ -156,8 +156,8 @@ export const updatePatient = async (req, res, next) => {
 };
 
 /**
- * Actualizar el campo de observaciones del paciente (agregar una nueva observación al array)
- * POST /api/patients/pdf/:id
+ * Descargar la historia clínica del paciente en PDF (la genera el microservicio de PDF)
+ * GET /api/patients/pdf/:id
  * */ 
 export const getPDF = async (req, res, next) => {
         try {

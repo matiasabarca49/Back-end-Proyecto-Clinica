@@ -3,4 +3,5 @@ allowBuilds:
   bcrypt: true
   mongodb-memory-server: true
   msgpackr-extract: true
+  protobufjs: true
   unrs-resolver: true

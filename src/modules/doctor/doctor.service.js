@@ -52,6 +52,19 @@ export default class DoctorsService extends BaseService{
         return resultPaginate
     }
 
+    /**
+     * Buscar doctores activos solo por nombre o apellido (lo usa la tool de IA: no busca por DNI ni matrícula).
+     * Cada palabra tiene que estar en el nombre o en el apellido, en cualquier orden: "Gómez Juan" encuentra a Juan Gómez
+     * @param {string} query Texto ya validado (con trim)
+     * @param {number} limit Máximo de doctores
+     * @returns {Promise<Object>} Página de resultados (docs, totalDocs)
+     */
+    async searchByName(query, limit) {
+        const words = query.split(/\s+/);
+        const byWord = words.map((word) => ({ $or: [{ name: searchRegex(word) }, { lastName: searchRegex(word) }] }));
+        return this.repository.findPaginate({ $and: byWord, active: true }, limit, 1);
+    }
+
     async paginateDoctors(search, limit, page, sort){
         //Default query: {}
         let filter = {};

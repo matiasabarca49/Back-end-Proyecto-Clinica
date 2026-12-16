@@ -3,7 +3,7 @@ import { RedisStore } from 'rate-limit-redis';
 import { getRedisClient } from '../config/redis.config.js';
 import { requiredEnvVars } from '../config/env.config.js';
 
-const { NODE_ENV } = requiredEnvVars;
+const { NODE_ENV, AI_CHAT_DAILY_LIMIT } = requiredEnvVars;
 
 // Contadores en Redis: los comparten las dos instancias y sobreviven a los reinicios.
 // El entorno va en el prefijo porque los tests y el servidor de desarrollo usan el mismo Redis local
@@ -127,3 +127,13 @@ export const refreshTokenLimit = createLimit(
   100,
   "Demasiadas renovaciones de sesión, intente más tarde"
 )
+
+// Por usuario (va después de authToken): cada pregunta a la IA tiene costo en el proveedor.
+// Cuenta preguntas, no llamadas al modelo (una pregunta puede hacer hasta AI_MAX_MODEL_CALLS)
+export const aiChatLimit = createLimit(
+  'ai-chat',
+  24 * 60 * 60 * 1000,
+  AI_CHAT_DAILY_LIMIT,
+  "Alcanzó el límite de preguntas a la IA por hoy, intente mañana",
+  { keyGenerator: (req) => req.user.id }
+);

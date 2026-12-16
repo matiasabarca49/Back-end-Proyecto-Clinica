@@ -88,6 +88,33 @@ class RedisRepository extends SessionRepository {
         const result = await redisClient.del(`2fa:${userId}`);
         return result > 0;
     }
+
+    // Guarda la clave solo si no existe, con vencimiento. Devuelve true si la guardó (atómico entre instancias)
+    async setIfNotExists(key, value, ttlSeconds) {
+        const redisClient = await getRedisClient();
+        const result = await redisClient.set(key, value, {
+            condition: 'NX',
+            expiration: { type: 'EX', value: ttlSeconds },
+        });
+        return result === 'OK';
+    }
+
+    async deleteKey(key) {
+        const redisClient = await getRedisClient();
+        await redisClient.del(key);
+    }
+
+    // Lee una clave. Devuelve null si no existe o ya venció
+    async getKey(key) {
+        const redisClient = await getRedisClient();
+        return redisClient.get(key);
+    }
+
+    // Guarda o pisa una clave con vencimiento: cada guardado reinicia el TTL, no lo suma
+    async setKey(key, value, ttlSeconds) {
+        const redisClient = await getRedisClient();
+        await redisClient.set(key, value, { EX: ttlSeconds });
+    }
 }
 
 export default RedisRepository;

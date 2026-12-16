@@ -122,6 +122,13 @@ ORIGIN_FRONTEND=http://localhost:5173
 
 Si no la incluye, por defecto será http://localhost:5173
 
+## 5.2 Asistente de IA (opcional)
+
+El módulo de IA es opcional. Se configura con las variables `AI_*` y `CLINIC_TIMEZONE` en el mismo archivo `.env`.
+Si falta alguna obligatoria o alguna es inválida, la API funciona igual y el módulo queda desactivado.
+
+Ejemplo, valores por defecto y qué es cada variable en [Módulo de IA](ia.md#8-variables-de-entorno).
+
 ## 6.  Microservicio FastAPI — PDF Service
 
 El proyecto incluye un microservicio desarrollado con **Python + FastAPI** encargado de generar archivos PDF a partir de la información de la historia clínica del paciente.

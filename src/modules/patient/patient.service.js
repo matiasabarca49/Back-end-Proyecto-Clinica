@@ -99,6 +99,18 @@ class PatientsService extends BaseService {
         return result;
     }
 
+    /**
+     * Buscar pacientes activos solo por nombre o apellido (lo usa la tool de IA: no busca por DNI ni email).
+     * Cada palabra tiene que estar en el nombre o en el apellido, en cualquier orden: "Medina Ana" encuentra a Ana Medina
+     * @param {string} query Texto ya validado (con trim)
+     * @param {number} limit Máximo de pacientes
+     */
+    async searchByName(query, limit) {
+        const words = query.split(/\s+/);
+        const byWord = words.map((word) => ({ $or: [{ name: searchRegex(word) }, { lastName: searchRegex(word) }] }));
+        return this.repository.findPaginate({ $and: byWord, active: true }, limit, 1);
+    }
+
     async create(newPatient, userSession) {
         // Un doctor crea pacientes propios: se le asigna él mismo y se ignora el idDoctor del body.
         // Admin y employee eligen el doctor con idDoctor

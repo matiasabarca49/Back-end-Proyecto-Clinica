@@ -15,7 +15,7 @@ const toMinutes = (hour) => {
 };
 
 // 540 → "09:00"
-const toHour = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+export const toHour = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 
 /**
  * Horario del médico para una fecha

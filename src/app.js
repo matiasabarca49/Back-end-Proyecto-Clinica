@@ -89,6 +89,12 @@ if(validateEnvVars("google")){
     googleAuth = true;
 }
 
+//IA: solo si está configurada (env.config avisa cuando queda desactivada)
+if (validateEnvVars("ai")) {
+    const { default: aiRouter } = await import('./modules/ai/index.js');
+    app.use("/api/ai", aiRouter);
+}
+
 //health check
 app.use("/api/health", healthRouter);
 

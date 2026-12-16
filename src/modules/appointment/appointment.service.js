@@ -83,6 +83,35 @@ export default class AppointmentsService extends BaseService {
   }
 
   /**
+   * Próximos turnos de un paciente, sin cancelados (lo usa la tool de IA)
+   * @param {String} patientId ID del paciente, ya validado
+   * @param {String} from Fecha YYYY-MM-DD desde la que se buscan
+   * @param {Number} limit Máximo de turnos
+   * @returns {Promise<Object>} Página de resultados (docs, totalDocs), ordenados por fecha y hora
+   */
+  async findUpcomingByPatient(patientId, from, limit) {
+    // ACTIVE_STATUSES: todos menos cancelado. slots ordena por su menor valor, la hora de inicio
+    return this.repository.findPaginate(
+      { patientID: patientId, date: { $gte: from }, status: { $in: ACTIVE_STATUSES } },
+      limit, 1, { date: 1, slots: 1 }
+    );
+  }
+
+  /**
+   * Turnos de un doctor en un día, sin cancelados (lo usa la tool de IA)
+   * @param {String} doctorId ID del doctor, ya validado
+   * @param {String} date Fecha YYYY-MM-DD
+   * @param {Number} limit Máximo de turnos
+   * @returns {Promise<Object>} Página de resultados (docs, totalDocs), ordenados por hora
+   */
+  async findDoctorDay(doctorId, date, limit) {
+    return this.repository.findPaginate(
+      { doctorID: doctorId, date, status: { $in: ACTIVE_STATUSES } },
+      limit, 1, { slots: 1 }
+    );
+  }
+
+  /**
    * Obtener un turno por ID
    * @param {String} id ID del turno
    * @param {Object} user Usuario autenticado (req.user): un doctor solo ve sus propios turnos
@@ -296,6 +325,21 @@ export default class AppointmentsService extends BaseService {
     }
 
     return { doctor, patient };
+  }
+
+  /**
+   * Comprobar que un turno se puede reservar, sin guardarlo
+   *
+   * Mismas reglas que create y update (#assertBookable): doctor y paciente activos, día y horario de atención
+   * del doctor, slots consecutivos de su grilla y sin superponerse con turnos del doctor ni del paciente.
+   * Lo usa el asistente de IA para preparar el formulario de turno nuevo y el de edición.
+   *
+   * @param {Object} appointment { doctorID, patientID, date, slots }, con los slots ordenados
+   * @param {String} [excludeID] Turno a ignorar en los conflictos: el que se va a mover, para que no choque consigo mismo
+   * @returns {Promise<Object>} { doctor, patient } (DTO). Lanza NotFoundError o ValidationError si no se puede reservar
+   */
+  async checkBookable(appointment, excludeID = null) {
+    return this.#assertBookable(appointment, excludeID);
   }
 
   /**

@@ -163,7 +163,22 @@ Una vez conectado, el usuario entra a una sala según su rol: `reception` (admin
 
 ---
 
-## 5. Infraestructura
+## 5. Módulo de IA
+
+El módulo `ai` es un asistente para el personal: consulta datos y prepara formularios que el personal revisa y confirma.
+Se organiza con tres patrones:
+
+- **Gateway** (`ai.gateway.js`): única puerta al proveedor de IA, con un contrato neutro.
+- **Adapter** (`adapters/<proveedor>.adapter.js`): uno por proveedor; traduce el contrato neutro al SDK. Hoy solo existe el de Google Gemini.
+- **Factory** (`ai.factory.js`): crea al arrancar el adapter del proveedor configurado.
+
+El modelo nunca toca la base: solo pide tools, y el backend las ejecuta con los services de las demás features.
+
+Detalle en [Módulo de IA](ia.md).
+
+---
+
+## 6. Infraestructura
 
 El sistema es stateless permitiendo poder ejecutarse en entornos contenerizados mediante:
 
@@ -174,7 +189,7 @@ Esto permite facilitar el despliegue, la portabilidad y la escalabilidad de la a
 
 ---
 
-## 6. Beneficios de esta arquitectura
+## 7. Beneficios de esta arquitectura
 
 El uso de una arquitectura monolítica por capas permite:
 
