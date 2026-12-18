@@ -143,7 +143,7 @@ const run = async () => {
                 dni: String(40000000 + n),
                 sex: p % 2 === 0 ? 'male' : 'female',
                 address: `Calle Falsa ${100 + n}`,
-                phone: `11600000${String(n).padStart(2, '0')}`,
+                phone: `+54911600000${String(n).padStart(2, '0')}`,
                 // example.com y no .test: el microservicio de PDF rechaza los dominios de uso especial
                 email: `paciente${n}@example.com`,
                 medicalCoverage: pick(['OSDE', 'Swiss Medical', 'Particular']),

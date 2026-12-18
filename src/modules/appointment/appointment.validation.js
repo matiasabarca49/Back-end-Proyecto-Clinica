@@ -165,6 +165,11 @@ export const validateCheckIn = [
   validate //middleware
 ];
 
+export const validateReminder = [
+  param('id').isMongoId().withMessage('ID Invalido'),
+  validate //middleware
+];
+
 export const validateGetNearest = [
   param('id').isMongoId().withMessage('ID Invalido'),
   validate //middleware

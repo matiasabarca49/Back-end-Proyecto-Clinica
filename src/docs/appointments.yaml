@@ -493,6 +493,44 @@ paths:
         "500":
           description: "Error en el servidor"
 
+  /api/appointments/{id}/reminder:
+    patch:
+      summary: "Registrar el envío del recordatorio por WhatsApp"
+      description: >
+        Guarda en reminderSentAt la fecha y hora del servidor, en una sola operación atómica.
+        Solo turnos pending o confirmed y sin recordatorio; vuelve a null si el turno cambia de fecha, horario o paciente.
+        Roles: admin, employee, doctor (solo sus turnos).
+      tags:
+        - Appointments
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "ID del turno"
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Recordatorio registrado. doctorID y patientID llegan como ids"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: "#/components/schemas/AppointmentResponse"
+        "400":
+          description: "ID inválido"
+        "409":
+          description: "El turno no existe, es de otro doctor, no está pendiente o confirmado, o el recordatorio ya fue enviado"
+        "500":
+          description: "Error en el servidor"
+
   /api/appointments/{id}/call:
     patch:
       summary: "Llamar al paciente (pasa a called)"
@@ -884,6 +922,12 @@ components:
             phone: { type: string }
         status:
           $ref: "#/components/schemas/AppointmentStatus"
+        reminderSentAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Fecha y hora del envío del recordatorio por WhatsApp; null si no se envió"
+          example: "2026-12-18T14:30:00.000Z"
 
     AppointmentResponse:
       type: object
@@ -918,6 +962,12 @@ components:
           description: "Documento del paciente"
         status:
           $ref: "#/components/schemas/AppointmentStatus"
+        reminderSentAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Fecha y hora del envío del recordatorio por WhatsApp; null si no se envió"
+          example: "2026-12-18T14:30:00.000Z"
         observations:
           type: string
         created:

@@ -191,6 +191,24 @@ export const getNearestAppointments = async (req, res, next) => {
     }
 };
 
+/**
+ * Registrar el envío del recordatorio por WhatsApp de un turno
+ */
+export const markReminderSent = async (req, res, next) => {
+    try {
+        const appointmentID = req.params.id;
+
+        const appointment = await appointmentsService.markReminderSent(appointmentID, req.user);
+
+        return res.status(200).json({
+            success: true,
+            data: appointment
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const checkInAppointment = async (req, res, next) => {
     try {
 

@@ -57,6 +57,12 @@ const appointmentSchema = new mongoose.Schema({
         type: String,
         maxlength: 500
     },
+    // Fecha y hora en que se envió el recordatorio por WhatsApp. null = no enviado.
+    // Vuelve a null si el turno cambia de fecha, horario o paciente
+    reminderSentAt: {
+        type: Date,
+        default: null
+    },
     // Dientes tratados en este turno (estado completo de cada diente). Empieza vacío.
     // Se guarda en el odontograma del paciente al finalizar el turno.
     odontogram: {

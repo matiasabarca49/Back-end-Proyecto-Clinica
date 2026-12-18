@@ -38,6 +38,7 @@ export class AppointmentDTO{
             doctorID: appointment.doctorID,
             patientID: appointment.patientID,
             status: appointment.status,
+            reminderSentAt: appointment.reminderSentAt ?? null,
             observations: appointment.observations,
             created: appointment.created,
             lastChange: appointment.lastChange
@@ -55,7 +56,8 @@ export class AppointmentDTO{
             room: appointment.room,
             doctorID: { id: appointment.doctorID.id, name: appointment.doctorID.name, lastName: appointment.doctorID.lastName, email: appointment.doctorID.email,dni: appointment.doctorID.dni, phone: appointment.doctorID.phone, frequency: appointment.doctorID.frequency},
             patientID: { id: appointment.patientID.id, name: appointment.patientID.name, lastName: appointment.patientID.lastName, email: appointment.patientID.email, dni: appointment.patientID.dni, phone: appointment.patientID.phone },
-            status: appointment.status
+            status: appointment.status,
+            reminderSentAt: appointment.reminderSentAt ?? null
         };
     }
     

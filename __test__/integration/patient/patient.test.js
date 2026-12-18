@@ -66,7 +66,7 @@ describe('API de Pacientes', () => {
       const doctorCookie = login.headers['set-cookie'].find(c => c.startsWith('accessToken=')).split(';')[0];
       const paciente = (dni, extra) => ({
         name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni, sex: 'female', address: 'Calle Falsa 123',
-        phone: '1234567890', email: `${dni}@test.com`, medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
+        phone: '+5492610000000', email: `${dni}@test.com`, medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
       });
 
       // Sin idDoctor, y con el de otro doctor: los dos quedan asignados al doctor que los crea
@@ -81,7 +81,7 @@ describe('API de Pacientes', () => {
       const api = (method, url) => request(app)[method](url).set('Cookie', `accessToken=${accessToken}`);
       const paciente = (idDoctor) => ({
         name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female',
-        address: 'Calle Falsa 123', phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE',
+        address: 'Calle Falsa 123', phone: '+5492610000000', email: 'sofia@test.com', medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456', idDoctor
       });
       const pacienteId = (await api('post', '/api/patients').send(paciente(doctorId)).expect(201)).body.data.id;
@@ -104,7 +104,7 @@ describe('API de Pacientes', () => {
         dni: '12345678',
         sex: 'male',
         address: 'Calle Falsa 123',
-        phone: '1234567890',
+        phone: '+5492610000000',
         email: 'juan@test.com',
         medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456',
@@ -136,7 +136,7 @@ describe('API de Pacientes', () => {
         dni: '12345678',
         sex: 'male',
         address: 'Calle Falsa 123',
-        phone: '1234567890',
+        phone: '+5492610000000',
         email: 'JUAN@TEST.COM',
         medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456',
@@ -177,7 +177,7 @@ describe('API de Pacientes', () => {
       const api = (method, url, cookie = `accessToken=${accessToken}`) => request(app)[method](url).set('Cookie', cookie);
       const pacienteId = (await api('post', '/api/patients').send({
         name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female', address: 'Calle Falsa 123',
-        phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', idDoctor: doctorId
+        phone: '+5492610000000', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', idDoctor: doctorId
       }).expect(201)).body.data.id;
       await api('post', `/api/patients/${pacienteId}/treatments`).send({ name: 'Limpieza', dateStart: '2026-01-01', dateEnd: '2026-01-02', status: 'pending' }).expect(200);
       await api('post', `/api/patients/${pacienteId}/observations`).send({ name: 'Sensibilidad', status: 'pending' }).expect(200);
@@ -207,7 +207,7 @@ describe('API de Pacientes', () => {
         dni: '12345678',
         sex: 'female',
         address: 'Calle Falsa 123',
-        phone: '1234567890',
+        phone: '+5492610000000',
         email: 'maria@test.com',
         medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456',
@@ -236,7 +236,18 @@ describe('API de Pacientes', () => {
   describe('PUT /api/patients/:id', () => {
     const paciente = (extra) => ({
       name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female', address: 'Calle Falsa 123',
-      phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
+      phone: '+5492610000000', email: 'sofia@test.com', medicalCoverage: 'OSDE', nAffiliate: 'AFF123456', ...extra
+    });
+
+    it('rechaza un teléfono que no tiene el formato +549 y 10 dígitos, al crear y al editar', async () => {
+      const api = (method, url) => request(app)[method](url).set('Cookie', `accessToken=${accessToken}`);
+      const pacienteId = (await api('post', '/api/patients').send(paciente({ idDoctor: doctorId })).expect(201)).body.data.id;
+
+      // Sin código de país (formato viejo) y con el 0 del código de área
+      for (const phone of ['2610000000', '+54902610000000']) {
+        await api('post', '/api/patients').send(paciente({ idDoctor: doctorId, dni: '87654321', phone })).expect(400);
+        await api('put', `/api/patients/${pacienteId}`).send(paciente({ idDoctor: doctorId, phone })).expect(400);
+      }
     });
 
     it('un doctor no puede reasignar su paciente a otro doctor', async () => {
@@ -276,7 +287,7 @@ describe('API de Pacientes', () => {
       const api = (method, url) => request(app)[method](url).set('Cookie', `accessToken=${accessToken}`);
       const pacienteId = (await api('post', '/api/patients').send({
         name: 'Sofia', lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni: '12345678', sex: 'female',
-        address: 'Calle Falsa 123', phone: '1234567890', email: 'sofia@test.com', medicalCoverage: 'OSDE',
+        address: 'Calle Falsa 123', phone: '+5492610000000', email: 'sofia@test.com', medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456', idDoctor: doctorId
       }).expect(201)).body.data.id;
       const { body } = await api('post', `/api/patients/${pacienteId}/treatments`)
@@ -301,7 +312,7 @@ describe('API de Pacientes', () => {
         dni: '12345678',
         sex: 'female',
         address: 'Calle Falsa 123',
-        phone: '1234567890',
+        phone: '+5492610000000',
         email: 'sofia@test.com',
         medicalCoverage: 'OSDE',
         nAffiliate: 'AFF123456',
@@ -344,7 +355,7 @@ describe('API de Pacientes', () => {
         .set('Cookie', `accessToken=${accessToken}`)
         .send({
           name, lastName: 'Juarez', birth: '1990-05-15', typeDNI: 'DNI', dni, sex: 'female',
-          address: 'Calle Falsa 123', phone: '1234567890', email, medicalCoverage: 'OSDE',
+          address: 'Calle Falsa 123', phone: '+5492610000000', email, medicalCoverage: 'OSDE',
           nAffiliate: 'AFF123456', idDoctor: doctorId
         })
         .expect(201);
@@ -371,4 +382,4 @@ describe('API de Pacientes', () => {
     });
   });
 
-});
+});

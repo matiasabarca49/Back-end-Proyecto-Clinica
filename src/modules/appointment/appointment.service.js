@@ -497,6 +497,13 @@ export default class AppointmentsService extends BaseService {
       fields.duration = doctor.frequency;
     }
 
+    // El recordatorio enviado tenía la fecha, el horario o el paciente anterior: hay que volver a enviarlo
+    const resetsReminder =
+      current.date !== fields.date ||
+      current.slots.join() !== fields.slots.join() ||
+      !current.patientID._id.equals(fields.patientID);
+    if (resetsReminder) fields.reminderSentAt = null;
+
     // status en el filtro: si el turno se finaliza (o, al mover la reserva, pasa a espera o consulta)
     // entre la lectura y la escritura, no se modifica
     const blockedStatuses = changesBooking ? [...inProgress, "finalized"] : ["finalized"];
@@ -694,6 +701,38 @@ export default class AppointmentsService extends BaseService {
       
     return appointmentDTO;
 }
+
+  /**
+   * Registrar el envío del recordatorio por WhatsApp
+   *
+   * Una sola operación atómica: marca solo si el turno sigue pendiente o confirmado y sin recordatorio,
+   * y, para un doctor, si el turno es suyo. La fecha y hora las pone el servidor.
+   *
+   * @param {String} appointmentID ID del turno
+   * @param {Object} user Usuario autenticado (req.user): un doctor solo opera sobre sus turnos
+   * @returns {Object} Turno con reminderSentAt
+   */
+  async markReminderSent(appointmentID, user) {
+    const filter = {
+      _id: appointmentID,
+      status: { $in: ["pending", "confirmed"] },
+      // null también encuentra los turnos anteriores al campo, que no lo tienen
+      reminderSentAt: null,
+    };
+    // Un doctor solo marca sus propios turnos
+    if (user.rol === "doctor") filter.doctorID = user.id;
+
+    const updateAppointment = await this.repository.updateByFilter(filter, { reminderSentAt: new Date() });
+
+    if (!updateAppointment) {
+      throw new ConflictError("No se pudo registrar el recordatorio: el turno no existe, no está pendiente o confirmado, o ya fue enviado");
+    }
+
+    // El cache de /today incluye reminderSentAt
+    this.deleteCacheAppointment();
+
+    return this.toDTO(updateAppointment);
+  }
 
 /**
  * Método que maneja a traves de eventos los turnos en estado de espera

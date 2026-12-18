@@ -24,7 +24,7 @@ const createPatient = async (dni, email) => {
     .set('Cookie', `accessToken=${adminToken}`)
     .send({
       name: 'Ana', lastName: 'Gomez', birth: '1990-05-15', typeDNI: 'DNI', dni, sex: 'female',
-      address: 'Calle Falsa 123', phone: '2610000000', email, medicalCoverage: 'OSDE',
+      address: 'Calle Falsa 123', phone: '+5492610000000', email, medicalCoverage: 'OSDE',
       nAffiliate: 'AFF123456', idDoctor: doctorId,
     })
     .expect(201);
@@ -239,6 +239,57 @@ describe('PUT /api/appointments/:id', () => {
   });
 });
 
+describe('PATCH /api/appointments/:id/reminder', () => {
+
+  const remind = (id) => request(app)
+    .patch(`/api/appointments/${id}/reminder`)
+    .set('Cookie', `accessToken=${adminToken}`);
+
+  it('registra el envío en un turno confirmado y el listado lo devuelve', async () => {
+    const { body } = await book({ slots: [600] }).expect(201);
+
+    await remind(body.data.id).expect(200);
+
+    const list = await request(app).get('/api/appointments').set('Cookie', `accessToken=${adminToken}`).expect(200);
+    expect(Date.parse(list.body.data[0].reminderSentAt)).not.toBeNaN();
+  });
+
+  it('no registra el envío dos veces ni en un turno cancelado', async () => {
+    const { body } = await book({ slots: [600] }).expect(201);
+    await remind(body.data.id).expect(200);
+    await remind(body.data.id).expect(409);
+
+    const canceled = await book({ slots: [660] }).expect(201);
+    await request(app).patch(`/api/appointments/${canceled.body.data.id}/status`)
+      .set('Cookie', `accessToken=${adminToken}`).send({ status: 'canceled' }).expect(200);
+    await remind(canceled.body.data.id).expect(409);
+  });
+
+  it('al cambiar el horario, el paciente o el día el recordatorio vuelve a null, y al cambiar solo el consultorio se mantiene', async () => {
+    const { body } = await book({ slots: [600] }).expect(201);
+    const edit = (fields) => request(app).put(`/api/appointments/${body.data.id}`)
+      .set('Cookie', `accessToken=${adminToken}`)
+      .send({ date: MONDAY, typeAppointment: 'consulta', doctorID: doctorId, patientID: patientId, ...fields });
+
+    await remind(body.data.id).expect(200);
+    await edit({ slots: [600], room: 'Consultorio 3' }).expect(201);
+    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeInstanceOf(Date);
+
+    await edit({ slots: [660] }).expect(201);
+    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
+
+    // Mismo día y horario, otro paciente
+    await remind(body.data.id).expect(200);
+    await edit({ slots: [660], patientID: otherPatientId }).expect(201);
+    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
+
+    // Mismo horario y paciente, otro día (martes)
+    await remind(body.data.id).expect(200);
+    await edit({ date: '2026-11-03', slots: [660], patientID: otherPatientId }).expect(201);
+    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
+  });
+});
+
 describe('Turnos de otro doctor', () => {
 
   // Sesiones de dos doctores: el asignado al turno (doctorId) y otro
@@ -290,6 +341,16 @@ describe('Turnos de otro doctor', () => {
     await send(body.data.id).set('Cookie', `accessToken=${otherToken}`).expect(403);
     // El doctor asignado sí puede ver su turno
     await request(app).get(`/api/appointments/${body.data.id}`).set('Cookie', `accessToken=${ownerToken}`).expect(200);
+  });
+
+  it('un doctor no puede registrar el recordatorio de un turno de otro doctor', async () => {
+    const { body } = await book({ slots: [600] }).expect(201);
+    const remind = (token) => request(app)
+      .patch(`/api/appointments/${body.data.id}/reminder`)
+      .set('Cookie', `accessToken=${token}`);
+
+    await remind(otherToken).expect(409);
+    await remind(ownerToken).expect(200);
   });
 
   it('un doctor no puede pasarle su turno a otro doctor', async () => {
@@ -653,7 +714,7 @@ describe('API de Appointments', () => {
             dni: '11222333',
             sex: 'male',
             address: 'Calle Falsa 123',
-            phone: '1234567890',
+            phone: '+5492610000000',
             email: 'JUAN@TEST.COM',
             medicalCoverage: 'OSDE',
             nAffiliate: 'AFF123456',
@@ -727,7 +788,7 @@ describe('API de Appointments', () => {
                 dni: '11222333',
                 sex: 'male',
                 address: 'Calle Falsa 123',
-                phone: '1234567890',
+                phone: '+5492610000000',
                 email: 'JUAN@TEST.COM',
                 medicalCoverage: 'OSDE',
                 nAffiliate: 'AFF123456',

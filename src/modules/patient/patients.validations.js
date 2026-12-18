@@ -38,7 +38,7 @@ const validatePatients= [
   body('phone')
     .exists().withMessage('El teléfono es requerido')
     .notEmpty().withMessage('El teléfono no puede estar vacío')
-    .isLength({ min: 9, max: 15 }).withMessage('El teléfono debe tener entre 9 y 15 caracteres'),
+    .matches(/^\+549\d{10}$/).withMessage('El teléfono debe tener el formato +549 seguido de 10 dígitos: código de área sin 0 y número sin 15 (ej: +5493815551234)'),
   body('address')
     .exists().withMessage('La dirección es requerida')
     .notEmpty().withMessage('La dirección no puede estar vacía')

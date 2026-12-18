@@ -4,10 +4,11 @@ import { createAppointment, getAppointmentById, getAppointments,updateAppointmen
     changeStatusAppointment,
     upsertAppointmentTooth,
     getAppointmentOdontogram,
-    getAvailability} from './appointment.controller.js';
+    getAvailability,
+    markReminderSent} from './appointment.controller.js';
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
 import { validatePagination } from '../../shared/validations/pagination.validation.js';
-import { validateAppointmentData, validateChangeStatusAppointment, validateGetAppointmets, validateUpdateAppointment, validateUpsertTooth, validateGetOdontogram, validateGetAvailable, validateGetNearest, validateGetAvailability, validateCheckIn } from './appointment.validation.js';
+import { validateAppointmentData, validateChangeStatusAppointment, validateGetAppointmets, validateUpdateAppointment, validateUpsertTooth, validateGetOdontogram, validateGetAvailable, validateGetNearest, validateGetAvailability, validateCheckIn, validateReminder } from './appointment.validation.js';
 const { Router } = express;
 const router = new Router();
 
@@ -110,6 +111,19 @@ router.put("/:id", authToken,  authRoles("admin", "employee", "doctor"), validat
  * @return {Object} Mensaje de error o éxito
  */
 router.patch("/:id/check-in", authToken, authRoles("admin", "employee", "doctor"), validateCheckIn, checkInAppointment);
+
+/**
+ * Registrar el envío del recordatorio por WhatsApp
+ *
+ * Solo turnos pendientes o confirmados y sin recordatorio. La fecha y hora las pone el servidor.
+ *
+ * @route PATCH /api/appointments/:id/reminder
+ * @access Private(admin, employee, doctor). Un doctor solo sobre sus turnos
+ * @middleware auth y authRoles
+ * @validation validateReminder
+ * @return {Object} Turno con reminderSentAt
+ */
+router.patch("/:id/reminder", authToken, authRoles("admin", "employee", "doctor"), validateReminder, markReminderSent);
 
 /**
  * Actualizar el estado de un turno a llamado

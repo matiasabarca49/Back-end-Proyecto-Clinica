@@ -229,7 +229,7 @@ paths:
             schema:
               $ref: "#/components/schemas/PatientUpdate"
             example:
-              phone: "+5492612345678"
+              phone: "+5493815551234"
               address: "Nueva Dirección 456"
               medicalCoverage: "OSDE"
       responses:
@@ -531,8 +531,9 @@ components:
           example: "Av. Siempre Viva 123"
         phone:
           type: string
-          description: "Teléfono del paciente"
-          example: "+5492612345678"
+          pattern: '^\+549\d{10}$'
+          description: "Celular para WhatsApp: +549 + código de área sin 0 + número sin 15"
+          example: "+5493815551234"
         email:
           type: string
           format: email
@@ -625,6 +626,7 @@ components:
           type: string
         phone:
           type: string
+          pattern: '^\+549\d{10}$'
         email:
           type: string
           format: email
@@ -668,7 +670,8 @@ components:
           example: "Av. Siempre Viva 123"
         phone:
           type: string
-          example: "+5492612345678"
+          pattern: '^\+549\d{10}$'
+          example: "+5493815551234"
         email:
           type: string
           format: email
@@ -743,4 +746,4 @@ components:
       description: "JWT token almacenado en cookie HttpOnly"
 
 security:
-  - cookieAuth: []
+  - cookieAuth: []
