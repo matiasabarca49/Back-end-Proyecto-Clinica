@@ -174,7 +174,9 @@ class PatientsService extends BaseService {
         if (!response.ok) {
             if (response.status === 422) {
                 const res = await response.json();
-                logger.error(res.detail);
+                // Solo el campo y el mensaje de cada error: el detail de FastAPI también trae el valor recibido (datos del paciente)
+                const errors = res.detail.map((error) => `${error.loc.join('.')}: ${error.msg}`);
+                logger.error(`PDF 422: ${errors.join(' | ')}`);
                 throw new ServiceUnavailableError(`Error de validación al generar el PDF. Datos del paciente inválidos.`);
             }
 

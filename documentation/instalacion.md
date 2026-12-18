@@ -268,7 +268,7 @@ Qué carga:
 - **Pacientes:** 10 por doctor.
 - **Turnos:** desde el primer día del mes actual hasta el último día del segundo mes siguiente (3 meses). Los días anteriores a hoy tienen la agenda completa con turnos cerrados (finalizados, ausentes y cancelados); de hoy en adelante quedan horarios libres y los turnos están pendientes o confirmados.
 
-Los emails de los datos de prueba usan el dominio `seed.clinica.test`, y los turnos se cargan sin enviar emails de confirmación.
+Los emails de los doctores de prueba usan el dominio `seed.clinica.test` y los de los pacientes `example.com` (el microservicio de PDF rechaza los dominios de uso especial como `.test`). Los turnos se cargan sin enviar emails de confirmación.
 
 **NOTA:** Si los datos de prueba ya están cargados, el comando avisa y no carga nada. Para volver a cargarlos hay que borrar esos datos de la base a mano.
 

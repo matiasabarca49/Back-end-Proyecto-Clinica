@@ -141,10 +141,11 @@ const run = async () => {
                 birth: `${1960 + n}-0${(n % 9) + 1}-15`,
                 typeDNI: 'DNI',
                 dni: String(40000000 + n),
-                sex: p % 2 === 0 ? 'M' : 'F',
+                sex: p % 2 === 0 ? 'male' : 'female',
                 address: `Calle Falsa ${100 + n}`,
                 phone: `11600000${String(n).padStart(2, '0')}`,
-                email: `paciente${n}@seed.clinica.test`,
+                // example.com y no .test: el microservicio de PDF rechaza los dominios de uso especial
+                email: `paciente${n}@example.com`,
                 medicalCoverage: pick(['OSDE', 'Swiss Medical', 'Particular']),
                 nAffiliate: `AF-${1000 + n}`,
                 idDoctor: doctor.id,
