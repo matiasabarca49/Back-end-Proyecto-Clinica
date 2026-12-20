@@ -9,6 +9,7 @@ import { Patient } from '../../../src/modules/patient/patient.model.js';
 import { clearDB, createAdminSession, createAdminToken, createAdminUser } from '../../../__test__/helpers.tests.js';
 import CacheService from '../../../src/core/services/cache.service.js';
 import RedisRepository from '../../../src/core/repositories/implementations/redis.repository.js';
+import MongoRepository from '../../../src/core/repositories/implementations/mongo.repository.js';
 import { getRedisClient } from '../../../src/config/redis.config.js';
 import { getTodaySTR } from '../../../src/utils/dates.helper.js';
 
@@ -225,6 +226,44 @@ describe('PUT /api/appointments/:id', () => {
     const res = await edit(body.data.id, { slots: [570], observations: 'Trae radiografía' }).expect(201);
     expect(res.body.data.observations).toBe('Trae radiografía');
     expect(res.body.data.duration).toBe(30);
+  });
+
+  it('al cambiar la reserva, un confirmado o reprogramado vuelve a pendiente; un cancelado no, ni al cambiar solo el consultorio', async () => {
+    const { body } = await book({ slots: [600], status: 'confirmed' }).expect(201);
+    const id = body.data.id;
+    const getStatus = async () => (await Appointment.findById(id).lean()).status;
+
+    await edit(id, { slots: [600], room: 'Consultorio 3' }).expect(201);
+    expect(await getStatus()).toBe('confirmed');
+
+    await edit(id, { slots: [660] }).expect(201);
+    expect(await getStatus()).toBe('pending');
+
+    await Appointment.updateOne({ _id: id }, { status: 'rescheduled' });
+    await edit(id, { slots: [600] }).expect(201);
+    expect(await getStatus()).toBe('pending');
+
+    await Appointment.updateOne({ _id: id }, { status: 'canceled' });
+    await edit(id, { slots: [660] }).expect(201);
+    expect(await getStatus()).toBe('canceled');
+  });
+
+  it('si cancelan el turno mientras se mueve, no lo vuelve a pendiente', async () => {
+    const { body } = await book({ slots: [600], status: 'confirmed' }).expect(201);
+    const id = body.data.id;
+
+    // Recepción cancela el turno entre la lectura del PUT y su escritura
+    const updateByFilter = MongoRepository.prototype.updateByFilter;
+    jest.spyOn(MongoRepository.prototype, 'updateByFilter').mockImplementationOnce(async function (...args) {
+      await Appointment.updateOne({ _id: id }, { status: 'canceled' });
+      return updateByFilter.apply(this, args);
+    });
+    try {
+      await edit(id, { slots: [660] }).expect(409);
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect((await Appointment.findById(id).lean()).status).toBe('canceled');
   });
 
   it('no permite editar un turno finalizado', async () => {

@@ -484,7 +484,9 @@ paths:
       description: >
         Un turno finalizado no se puede modificar. Si cambia el doctor, el paciente, la fecha o los
         slots, se aplican las mismas reglas que al crear y la duración pasa a ser la frecuencia actual
-        del doctor. Si solo cambian sala, tipo u observaciones, no se vuelve a validar el horario.
+        del doctor. Además, reminderSentAt vuelve a null y un turno confirmed o rescheduled vuelve a
+        pending, para que el paciente responda por la reserva nueva; canceled y noshow no cambian de estado.
+        Si solo cambian sala, tipo u observaciones, no se vuelve a validar el horario.
         Roles: admin, employee, doctor.
       tags:
         - Appointments
@@ -587,7 +589,7 @@ paths:
         Solo turnos pending, confirmed o rescheduled que no empezaron. Volver a enviar pisa la fecha y el link
         anterior deja de servir. El link vence 1 h después del inicio del turno (hora de la clínica, UTC-3).
         reminderSentAt vuelve a null, y el link deja de servir, si el turno cambia de fecha,
-        horario, paciente o doctor. Roles: admin, employee, doctor (solo sus turnos).
+        horario, paciente o doctor; si estaba confirmed o rescheduled, vuelve a pending. Roles: admin, employee, doctor (solo sus turnos).
       tags:
         - Appointments
       security:

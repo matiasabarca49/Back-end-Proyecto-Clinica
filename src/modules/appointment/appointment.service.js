@@ -501,21 +501,20 @@ export default class AppointmentsService extends BaseService {
       const { doctor } = await this.#assertBookable(fields, appointmentID);
       // Los slots quedan en la grilla actual del doctor, así que la duración también
       fields.duration = doctor.frequency;
+
+      // La confirmación y el recordatorio eran por la reserva anterior: el paciente tiene que responder por la nueva.
+      // Un cancelado o ausente no se reabre acá: eso va por el cambio de estado
+      const RESET_STATUSES = ["confirmed", "rescheduled"];
+      fields.reminderSentAt = null;
+      if (RESET_STATUSES.includes(current.status)) fields.status = "pending";
     }
 
-    // El recordatorio enviado tenía la fecha, el horario, el paciente o el doctor anteriores: hay que volver a enviarlo
-    const resetsReminder =
-      current.date !== fields.date ||
-      current.slots.join() !== fields.slots.join() ||
-      !current.patientID._id.equals(fields.patientID) ||
-      !current.doctorID._id.equals(fields.doctorID);
-    if (resetsReminder) fields.reminderSentAt = null;
-
     // status en el filtro: si el turno se finaliza (o, al mover la reserva, pasa a espera o consulta)
-    // entre la lectura y la escritura, no se modifica
+    // entre la lectura y la escritura, no se modifica. Si el PUT reinicia el estado, el estado no debe
+    // haber cambiado desde la lectura: así no reabre un turno que se canceló en el medio
     const blockedStatuses = changesBooking ? [...inProgress, "finalized"] : ["finalized"];
     const updatedAppointment = await this.repository.updateByFilter(
-      { _id: appointmentID, status: { $nin: blockedStatuses } },
+      { _id: appointmentID, status: fields.status ? current.status : { $nin: blockedStatuses } },
       fields,
     ).catch(error => { throw toBookingConflict(error) });
 
