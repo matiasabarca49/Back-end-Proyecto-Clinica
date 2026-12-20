@@ -5,10 +5,13 @@ import { createAppointment, getAppointmentById, getAppointments,updateAppointmen
     upsertAppointmentTooth,
     getAppointmentOdontogram,
     getAvailability,
-    markReminderSent} from './appointment.controller.js';
+    markReminderSent,
+    getConfirmation,
+    respondConfirmation} from './appointment.controller.js';
 import { authRoles, authToken } from '../../middlewares/auth.middlewares.js';
 import { validatePagination } from '../../shared/validations/pagination.validation.js';
-import { validateAppointmentData, validateChangeStatusAppointment, validateGetAppointmets, validateUpdateAppointment, validateUpsertTooth, validateGetOdontogram, validateGetAvailable, validateGetNearest, validateGetAvailability, validateCheckIn, validateReminder } from './appointment.validation.js';
+import { validateAppointmentData, validateChangeStatusAppointment, validateGetAppointmets, validateUpdateAppointment, validateUpsertTooth, validateGetOdontogram, validateGetAvailable, validateGetNearest, validateGetAvailability, validateCheckIn, validateReminder, validateConfirmationView, validateConfirmationResponse } from './appointment.validation.js';
+import { confirmationLimit } from '../../middlewares/rateLimit.middleware.js';
 const { Router } = express;
 const router = new Router();
 
@@ -69,6 +72,33 @@ router.get("/nearest/:id", authToken, authRoles("admin", "employee", "doctor"), 
 router.get("/availability", authToken, authRoles("admin", "employee", "doctor"), validateGetAvailability, getAvailability)
 
 /**
+ * Ver el turno desde el link de confirmación enviado por WhatsApp
+ *
+ * Público, sin sesión: el token es la autorización. POST para que el token viaje en el body
+ * y no en la URL (no queda en los logs).
+ *
+ * @route POST /api/appointments/confirmation/view
+ * @access Public
+ * @middleware confirmationLimit
+ * @validation validateConfirmationView
+ * @return {Object} Fecha, horario, estado, doctor y nombre del paciente
+ */
+router.post("/confirmation/view", confirmationLimit, validateConfirmationView, getConfirmation);
+
+/**
+ * Responder el turno desde el link de confirmación: asisto, cancelo o reprogramo
+ *
+ * Público, sin sesión. Solo turnos pendientes o reprogramados y hasta que empiece el turno. Una sola respuesta por link.
+ *
+ * @route POST /api/appointments/confirmation
+ * @access Public
+ * @middleware confirmationLimit
+ * @validation validateConfirmationResponse
+ * @return {Object} Turno con el estado nuevo
+ */
+router.post("/confirmation", confirmationLimit, validateConfirmationResponse, respondConfirmation);
+
+/**
  * Obtener un turno por ID
  * 
  * @route GET /api/appointments/:id
@@ -115,13 +145,14 @@ router.patch("/:id/check-in", authToken, authRoles("admin", "employee", "doctor"
 /**
  * Registrar el envío del recordatorio por WhatsApp
  *
- * Solo turnos pendientes o confirmados y sin recordatorio. La fecha y hora las pone el servidor.
+ * Solo turnos pendientes, confirmados o reprogramados que no empezaron. La fecha y hora las pone el servidor.
+ * Genera el link de confirmación para el paciente; volver a enviar invalida el anterior.
  *
  * @route PATCH /api/appointments/:id/reminder
  * @access Private(admin, employee, doctor). Un doctor solo sobre sus turnos
  * @middleware auth y authRoles
  * @validation validateReminder
- * @return {Object} Turno con reminderSentAt
+ * @return {Object} Turno con reminderSentAt y confirmationLink
  */
 router.patch("/:id/reminder", authToken, authRoles("admin", "employee", "doctor"), validateReminder, markReminderSent);
 

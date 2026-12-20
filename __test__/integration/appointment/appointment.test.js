@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import crypto from 'node:crypto';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import app from '../../../src/app.js';
@@ -7,6 +8,7 @@ import { Doctor } from '../../../src/modules/doctor/doctor.model.js';
 import { Patient } from '../../../src/modules/patient/patient.model.js';
 import { clearDB, createAdminSession, createAdminToken, createAdminUser } from '../../../__test__/helpers.tests.js';
 import CacheService from '../../../src/core/services/cache.service.js';
+import RedisRepository from '../../../src/core/repositories/implementations/redis.repository.js';
 import { getRedisClient } from '../../../src/config/redis.config.js';
 import { getTodaySTR } from '../../../src/utils/dates.helper.js';
 
@@ -239,54 +241,207 @@ describe('PUT /api/appointments/:id', () => {
   });
 });
 
-describe('PATCH /api/appointments/:id/reminder', () => {
+describe('Recordatorio y link de confirmación', () => {
 
+  // Un lunes de dentro de dos a tres semanas: el recordatorio solo se envía para turnos que no empezaron
+  const futureDay = (extraDays) => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + 14 + ((8 - date.getUTCDay()) % 7) + extraDays);
+    return date.toISOString().slice(0, 10);
+  };
+  const FUTURE_MONDAY = futureDay(0);
+  const FUTURE_TUESDAY = futureDay(1);
+
+  const bookFuture = (fields) => book({ date: FUTURE_MONDAY, ...fields });
   const remind = (id) => request(app)
     .patch(`/api/appointments/${id}/reminder`)
     .set('Cookie', `accessToken=${adminToken}`);
+  const edit = (id, fields) => request(app)
+    .put(`/api/appointments/${id}`)
+    .set('Cookie', `accessToken=${adminToken}`)
+    .send({ date: FUTURE_MONDAY, typeAppointment: 'consulta', doctorID: doctorId, patientID: patientId, ...fields });
 
-  it('registra el envío en un turno confirmado y el listado lo devuelve', async () => {
-    const { body } = await book({ slots: [600] }).expect(201);
+  // El token va después del # del link
+  const tokenOf = (res) => res.body.data.confirmationLink.split('#')[1];
+  // Endpoints públicos: sin cookie
+  const view = (token) => request(app).post('/api/appointments/confirmation/view').send({ token });
+  const respond = (token, response) => request(app).post('/api/appointments/confirmation').send({ token, response });
 
+  it('registra el envío y el listado lo devuelve; no se envía para un turno que ya empezó ni para uno cancelado', async () => {
+    const { body } = await bookFuture({ slots: [600] }).expect(201);
     await remind(body.data.id).expect(200);
 
     const list = await request(app).get('/api/appointments').set('Cookie', `accessToken=${adminToken}`).expect(200);
     expect(Date.parse(list.body.data[0].reminderSentAt)).not.toBeNaN();
-  });
 
-  it('no registra el envío dos veces ni en un turno cancelado', async () => {
-    const { body } = await book({ slots: [600] }).expect(201);
-    await remind(body.data.id).expect(200);
-    await remind(body.data.id).expect(409);
+    // MONDAY es de noviembre de 2026: ya pasó
+    const past = await book({ slots: [600] }).expect(201);
+    await remind(past.body.data.id).expect(409);
 
-    const canceled = await book({ slots: [660] }).expect(201);
+    const canceled = await bookFuture({ slots: [660] }).expect(201);
     await request(app).patch(`/api/appointments/${canceled.body.data.id}/status`)
       .set('Cookie', `accessToken=${adminToken}`).send({ status: 'canceled' }).expect(200);
     await remind(canceled.body.data.id).expect(409);
   });
 
-  it('al cambiar el horario, el paciente o el día el recordatorio vuelve a null, y al cambiar solo el consultorio se mantiene', async () => {
-    const { body } = await book({ slots: [600] }).expect(201);
-    const edit = (fields) => request(app).put(`/api/appointments/${body.data.id}`)
+  it('el link vence 1 h después del inicio del turno, también después de responder', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    const redis = await getRedisClient();
+    const hash = crypto.createHash('sha256').update(token).digest('hex');
+    const ttl = await redis.ttl(`appointment:confirm:test:${hash}`);
+
+    // Turno a las 10:00 en la clínica (UTC-3), más 1 h
+    const expected = Math.floor((new Date(`${FUTURE_MONDAY}T10:00:00-03:00`).getTime() - Date.now()) / 1000) + 60 * 60;
+    expect(ttl).toBeGreaterThan(expected - 10);
+    expect(ttl).toBeLessThanOrEqual(expected);
+
+    // Cerrar el link reescribe la clave: tiene que conservar el vencimiento
+    await respond(token, 'confirm').expect(200);
+    expect(await redis.ttl(`appointment:confirm:test:${hash}`)).toBeGreaterThan(expected - 10);
+  });
+
+  it('después del inicio el turno se ve, pero no se puede responder', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    // 30 min después del inicio: el link sigue vivo en Redis
+    jest.spyOn(Date, 'now').mockReturnValue(new Date(`${FUTURE_MONDAY}T10:30:00-03:00`).getTime());
+    try {
+      await view(token).expect(200);
+      const res = await respond(token, 'confirm').expect(409);
+      expect(res.body.error.message).toBe('El turno ya empezó. Comuníquese con la clínica');
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('pending');
+  });
+
+  it('el paciente ve el turno sin consultorio ni datos de contacto, confirma, y lo sigue viendo sin poder responder', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending', room: 'Consultorio 3' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    const seen = await view(token).expect(200);
+    expect(seen.body.data).toEqual({
+      date: FUTURE_MONDAY,
+      slotsText: '10:00 - 10:30',
+      status: 'pending',
+      doctor: { name: 'Juan', lastName: 'Perez' },
+      patient: { name: 'Ana' },
+    });
+
+    const answered = await respond(token, 'confirm').expect(200);
+    expect(answered.body.data.status).toBe('confirmed');
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('confirmed');
+
+    // El link se sigue viendo, con el estado nuevo, pero no admite otra respuesta
+    expect((await view(token).expect(200)).body.data.status).toBe('confirmed');
+    await respond(token, 'cancel').expect(409);
+  });
+
+  it('el link admite una sola respuesta aunque el turno quede reprogramado', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    await respond(token, 'reschedule').expect(200);
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('rescheduled');
+
+    // Reprogramado admite respuesta, pero este link ya respondió
+    const res = await respond(token, 'confirm').expect(409);
+    expect(res.body.error.message).toBe('Este turno ya fue respondido. Comuníquese con la clínica');
+  });
+
+  it('con respuestas simultáneas desde un turno reprogramado, el link admite una sola', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    await respond(tokenOf(await remind(body.data.id).expect(200)), 'reschedule').expect(200);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    const responses = await Promise.all(['confirm', 'reschedule', 'reschedule', 'cancel', 'reschedule'].map((response) => respond(token, response)));
+
+    expect(responses.map((res) => res.status).sort()).toEqual([200, 409, 409, 409, 409]);
+  });
+
+  it('con Redis caído al responder da 503, el turno no cambia y el link sirve cuando Redis vuelve', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    // Falla el script que cierra el link
+    jest.spyOn(RedisRepository.prototype, 'runScript').mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    try {
+      await respond(token, 'confirm').expect(503);
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('pending');
+
+    await respond(token, 'confirm').expect(200);
+  });
+
+  it('si no se puede aplicar la respuesta, el paciente recibe un mensaje genérico y el turno no cambia', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    await respond(tokenOf(await remind(body.data.id).expect(200)), 'reschedule').expect(200);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+    // Volver a confirmar un reprogramado pasa por las reglas de reserva, que rechazan al doctor inactivo
+    await Doctor.updateOne({ _id: doctorId }, { status: false });
+
+    const res = await respond(token, 'confirm').expect(409);
+
+    expect(res.body.error.message).toBe('No se pudo registrar su respuesta. Comuníquese con la clínica');
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('rescheduled');
+  });
+
+  it('un turno confirmado se ve desde el link pero no se puede responder', async () => {
+    const { body } = await bookFuture({ slots: [600] }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+
+    await respond(token, 'cancel').expect(409);
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('confirmed');
+    // El rechazo no gasta el link
+    await view(token).expect(200);
+  });
+
+  it('reenviar, cambiar el horario, el paciente, el día o el doctor dejan sin servir el link anterior; cambiar el consultorio no', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const id = body.data.id;
+
+    // Reenviar: el link anterior deja de servir y el nuevo sí
+    const first = tokenOf(await remind(id).expect(200));
+    const second = tokenOf(await remind(id).expect(200));
+    await view(first).expect(404);
+    await view(second).expect(200);
+
+    // Solo el consultorio: el link sigue
+    await edit(id, { slots: [600], room: 'Consultorio 3' }).expect(201);
+    await view(second).expect(200);
+
+    // Horario
+    await edit(id, { slots: [660] }).expect(201);
+    await view(second).expect(404);
+    expect((await Appointment.findById(id).lean()).reminderSentAt).toBeNull();
+
+    // Paciente
+    const third = tokenOf(await remind(id).expect(200));
+    await edit(id, { slots: [660], patientID: otherPatientId }).expect(201);
+    await view(third).expect(404);
+
+    // Día
+    const fourth = tokenOf(await remind(id).expect(200));
+    await edit(id, { date: FUTURE_TUESDAY, slots: [660], patientID: otherPatientId }).expect(201);
+    await view(fourth).expect(404);
+
+    // Doctor: mismo día, horario y paciente
+    const { body: other } = await request(app)
+      .post('/api/users')
       .set('Cookie', `accessToken=${adminToken}`)
-      .send({ date: MONDAY, typeAppointment: 'consulta', doctorID: doctorId, patientID: patientId, ...fields });
-
-    await remind(body.data.id).expect(200);
-    await edit({ slots: [600], room: 'Consultorio 3' }).expect(201);
-    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeInstanceOf(Date);
-
-    await edit({ slots: [660] }).expect(201);
-    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
-
-    // Mismo día y horario, otro paciente
-    await remind(body.data.id).expect(200);
-    await edit({ slots: [660], patientID: otherPatientId }).expect(201);
-    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
-
-    // Mismo horario y paciente, otro día (martes)
-    await remind(body.data.id).expect(200);
-    await edit({ date: '2026-11-03', slots: [660], patientID: otherPatientId }).expect(201);
-    expect((await Appointment.findById(body.data.id).lean()).reminderSentAt).toBeNull();
+      .send({
+        name: 'Mara', lastName: 'Ruiz', email: 'mara.ruiz@test.com', password: 'Segura123!', rol: 'doctor',
+        dni: '30222333', phone: '2610000002', professionalLicense: 'MP-3000', color: '#993366', frequency: 30,
+      })
+      .expect(201);
+    const fifth = tokenOf(await remind(id).expect(200));
+    await edit(id, { date: FUTURE_TUESDAY, slots: [660], patientID: otherPatientId, doctorID: other.data.id }).expect(201);
+    await view(fifth).expect(404);
   });
 });
 
@@ -335,22 +490,13 @@ describe('Turnos de otro doctor', () => {
     ['finalizar', (id) => request(app).patch(`/api/appointments/${id}/finalize`)],
     ['ver el odontograma de', (id) => request(app).get(`/api/appointments/${id}/odontogram`)],
     ['cargar un diente en', (id) => request(app).post(`/api/appointments/${id}/odontogram`).send(tooth)],
+    ['enviar el recordatorio de', (id) => request(app).patch(`/api/appointments/${id}/reminder`)],
   ])('un doctor no puede %s un turno de otro doctor', async (_action, send) => {
     const { body } = await book({ slots: [600] }).expect(201);
 
     await send(body.data.id).set('Cookie', `accessToken=${otherToken}`).expect(403);
     // El doctor asignado sí puede ver su turno
     await request(app).get(`/api/appointments/${body.data.id}`).set('Cookie', `accessToken=${ownerToken}`).expect(200);
-  });
-
-  it('un doctor no puede registrar el recordatorio de un turno de otro doctor', async () => {
-    const { body } = await book({ slots: [600] }).expect(201);
-    const remind = (token) => request(app)
-      .patch(`/api/appointments/${body.data.id}/reminder`)
-      .set('Cookie', `accessToken=${token}`);
-
-    await remind(otherToken).expect(409);
-    await remind(ownerToken).expect(200);
   });
 
   it('un doctor no puede pasarle su turno a otro doctor', async () => {

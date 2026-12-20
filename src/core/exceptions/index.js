@@ -12,7 +12,8 @@ import {
   NotFoundError,
   ValidationError,
   DuplicateError,
-  ConflictError
+  ConflictError,
+  InvalidLinkError
 } from './validations.exception.js';
 
 // Importar excepciones de autenticación
@@ -37,6 +38,7 @@ export {
   ValidationError,
   DuplicateError,
   ConflictError,
+  InvalidLinkError,
 
   // Autenticación
   UnauthorizedError,

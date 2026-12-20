@@ -170,6 +170,24 @@ export const validateReminder = [
   validate //middleware
 ];
 
+// Token del link de confirmación: 32 bytes en base64url
+const confirmationTokenRule = body('token')
+  .isString().withMessage('Link inválido').bail()
+  .matches(/^[A-Za-z0-9_-]{43}$/).withMessage('Link inválido');
+
+export const validateConfirmationView = [
+  confirmationTokenRule,
+  validate //middleware
+];
+
+export const validateConfirmationResponse = [
+  confirmationTokenRule,
+  body('response')
+    .isString().withMessage('La respuesta debe ser confirm, cancel o reschedule').bail()
+    .isIn(['confirm', 'cancel', 'reschedule']).withMessage('La respuesta debe ser confirm, cancel o reschedule'),
+  validate //middleware
+];
+
 export const validateGetNearest = [
   param('id').isMongoId().withMessage('ID Invalido'),
   validate //middleware

@@ -44,8 +44,18 @@ class DuplicateError extends AppError {
  * Ej: editar un turno finalizado, o un turno que cambió mientras se procesaba el pedido
  */
 class ConflictError extends AppError {
-  constructor(message = 'El recurso cambió o no admite esta operación') {
-    super(message, 409);
+  constructor(message = 'El recurso cambió o no admite esta operación', options = {}) {
+    super(message, 409, options);
+  }
+}
+
+/**
+ * Error cuando un link con token no existe, venció o ya no es válido (404)
+ * Un solo mensaje para todos los casos: no revela si el link existió
+ */
+class InvalidLinkError extends AppError {
+  constructor(message = 'El link no es válido o ya venció') {
+    super(message, 404);
   }
 }
 
@@ -53,7 +63,8 @@ export {
   NotFoundError,
   ValidationError,
   DuplicateError,
-  ConflictError
+  ConflictError,
+  InvalidLinkError
 };
 
 /**

@@ -26,6 +26,8 @@ const errorHandler = (err, req, res, next) => {
 
   logger.log(err.statusCode>= 400 && err.statusCode < 500? "warn": "error",{
     message: err.message,
+    // Motivo real si el error envuelve a otro (ej: Redis caído detrás de un 503). No llega al cliente
+    cause: err.cause?.message,
     stack: err.stack,
     statusCode: err.statusCode,
     path: req.path,

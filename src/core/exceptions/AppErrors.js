@@ -6,8 +6,10 @@
  */
 
 class AppError extends Error {
-  constructor(message, statusCode = 500) {
-    super(message); // Llama al constructor de Error
+  // options.cause: el error original (Redis, Mongo) que provocó este. No llega al cliente:
+  // el middleware de errores lo agrega al log
+  constructor(message, statusCode = 500, options = {}) {
+    super(message, { cause: options.cause }); // Llama al constructor de Error
     
     this.statusCode = statusCode;
     this.isOperational = true; // true = error esperado/manejable

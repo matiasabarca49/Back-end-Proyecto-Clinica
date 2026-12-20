@@ -61,6 +61,17 @@ export class AppointmentDTO{
         };
     }
     
+    // Lo que ve el paciente desde el link de confirmación: sin consultorio, contacto ni datos clínicos
+    static toPublicResponse(appointment) {
+        return {
+            date: appointment.date,
+            slotsText: slotsToRange(appointment.slots, appointment.duration),
+            status: appointment.status,
+            doctor: { name: appointment.doctorID.name, lastName: appointment.doctorID.lastName },
+            patient: { name: appointment.patientID.name }
+        };
+    }
+
     // Solo los campos editables del turno. El estado se cambia con sus endpoints
     // (check-in, call, finalize, status) y el odontograma con /odontogram.
     static toUpdate(appointment) {

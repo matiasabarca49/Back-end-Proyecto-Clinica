@@ -23,12 +23,18 @@ import {
   getDaySchedule,
   getDaySlots,
   slotsToRange,
+  getSecondsToAppointmentStart,
+  createConfirmationToken,
+  readConfirmationToken,
+  closeConfirmationToken,
+  buildConfirmationLink,
 } from "./appointment.helpers.js";
 import {
   AppError,
   ConflictError,
   DuplicateError,
   ForbiddenError,
+  InvalidLinkError,
   NotFoundError,
   ValidationError,
 } from "../../core/exceptions/index.js";
@@ -497,11 +503,12 @@ export default class AppointmentsService extends BaseService {
       fields.duration = doctor.frequency;
     }
 
-    // El recordatorio enviado tenía la fecha, el horario o el paciente anterior: hay que volver a enviarlo
+    // El recordatorio enviado tenía la fecha, el horario, el paciente o el doctor anteriores: hay que volver a enviarlo
     const resetsReminder =
       current.date !== fields.date ||
       current.slots.join() !== fields.slots.join() ||
-      !current.patientID._id.equals(fields.patientID);
+      !current.patientID._id.equals(fields.patientID) ||
+      !current.doctorID._id.equals(fields.doctorID);
     if (resetsReminder) fields.reminderSentAt = null;
 
     // status en el filtro: si el turno se finaliza (o, al mover la reserva, pasa a espera o consulta)
@@ -703,35 +710,139 @@ export default class AppointmentsService extends BaseService {
 }
 
   /**
-   * Registrar el envío del recordatorio por WhatsApp
+   * Registrar el envío del recordatorio por WhatsApp y generar el link de confirmación
    *
-   * Una sola operación atómica: marca solo si el turno sigue pendiente o confirmado y sin recordatorio,
-   * y, para un doctor, si el turno es suyo. La fecha y hora las pone el servidor.
+   * La fecha la pone el servidor. Volver a enviar pisa la fecha y el link anterior deja de servir.
+   * El link vence 1 h después del inicio del turno.
    *
    * @param {String} appointmentID ID del turno
    * @param {Object} user Usuario autenticado (req.user): un doctor solo opera sobre sus turnos
-   * @returns {Object} Turno con reminderSentAt
+   * @returns {Object} Turno con reminderSentAt y confirmationLink
    */
   async markReminderSent(appointmentID, user) {
-    const filter = {
-      _id: appointmentID,
-      status: { $in: ["pending", "confirmed"] },
-      // null también encuentra los turnos anteriores al campo, que no lo tienen
-      reminderSentAt: null,
-    };
-    // Un doctor solo marca sus propios turnos
-    if (user.rol === "doctor") filter.doctorID = user.id;
+    // Estados en los que se puede enviar el recordatorio con el link
+    const REMINDER_STATUSES = ["pending", "confirmed", "rescheduled"];
+    // El link vive hasta 1 h después del inicio del turno
+    const LINK_AFTER_START_SECONDS = 60 * 60;
 
-    const updateAppointment = await this.repository.updateByFilter(filter, { reminderSentAt: new Date() });
+    const appointment = await this.repository.findByFilter({ _id: appointmentID });
 
-    if (!updateAppointment) {
-      throw new ConflictError("No se pudo registrar el recordatorio: el turno no existe, no está pendiente o confirmado, o ya fue enviado");
+    if (!appointment) {
+      throw new NotFoundError("Appointment", appointmentID);
     }
 
-    // El cache de /today incluye reminderSentAt
+    this.#assertOwnAppointment(appointment, user);
+
+    if (!REMINDER_STATUSES.includes(appointment.status)) {
+      throw new ConflictError("Solo se puede enviar el recordatorio de un turno pendiente, confirmado o reprogramado");
+    }
+
+    const secondsToStart = getSecondsToAppointmentStart(appointment.date, appointment.slots);
+    if (secondsToStart <= 0) {
+      throw new ConflictError("El turno ya empezó: no se puede enviar el recordatorio");
+    }
+    const ttlSeconds = secondsToStart + LINK_AFTER_START_SECONDS;
+
+    // lastChange en el filtro: si el turno cambió desde que se leyó (estado, horario, paciente, otro envío), no se marca
+    const sentAt = new Date();
+    const updateAppointment = await this.repository.updateByFilter(
+      { _id: appointmentID, lastChange: appointment.lastChange },
+      { reminderSentAt: sentAt },
+    );
+
+    if (!updateAppointment) {
+      throw new ConflictError("El turno cambió mientras se actualizaba. Intente nuevamente");
+    }
+
+    // El cache de /today incluye reminderSentAt: se limpia apenas cambia en Mongo
     this.deleteCacheAppointment();
 
-    return this.toDTO(updateAppointment);
+    // Si Redis falla (503), el turno queda marcado sin link: volver a enviar genera uno nuevo
+    const token = await createConfirmationToken(appointmentID, sentAt, ttlSeconds);
+
+    return { ...this.toDTO(updateAppointment), confirmationLink: buildConfirmationLink(token) };
+  }
+
+  /**
+   * Buscar el turno de un link de confirmación
+   *
+   * Vencido, borrado, inventado o de un envío anterior: el mismo 404, para no revelar qué existió.
+   *
+   * @param {String} token Token del link
+   * @returns {Object} Turno, con doctor y paciente populados
+   */
+  async #findByConfirmationToken(token) {
+    const invalidLink = new InvalidLinkError("El link no es válido o ya venció. Comuníquese con la clínica");
+
+    const saved = await readConfirmationToken(token);
+    if (!saved) throw invalidLink;
+
+    const appointment = await this.repository.findByFilter({ _id: saved.appointmentId });
+
+    // El link sirve solo con el envío vigente: reprogramar, cambiar de paciente o de doctor, o reenviar cambian reminderSentAt
+    if (!appointment || appointment.reminderSentAt?.toISOString() !== saved.sentAt) throw invalidLink;
+
+    return appointment;
+  }
+
+  /**
+   * Ver el turno desde el link de confirmación (público, sin sesión)
+   *
+   * @param {String} token Token del link
+   * @returns {Object} Fecha, horario, estado, doctor y nombre del paciente
+   */
+  async getByConfirmationToken(token) {
+    const appointment = await this.#findByConfirmationToken(token);
+    return AppointmentDTO.toPublicResponse(appointment);
+  }
+
+  /**
+   * Respuesta del paciente desde el link: asisto, cancelo o reprogramo (público, sin sesión)
+   *
+   * Solo turnos pendientes o reprogramados y hasta que empiece el turno. Una sola respuesta por link:
+   * se cierra antes de cambiar el estado, pero se sigue viendo hasta que vence.
+   *
+   * @param {String} token Token del link
+   * @param {String} response confirm, cancel o reschedule
+   * @returns {Object} Turno con el estado nuevo
+   */
+  async respondConfirmation(token, response) {
+    // Estados en los que el paciente puede responder desde el link
+    const RESPONDABLE_STATUSES = ["pending", "rescheduled"];
+    // Respuesta del paciente → estado del turno
+    const PATIENT_RESPONSES = { confirm: "confirmed", cancel: "canceled", reschedule: "rescheduled" };
+
+    const appointment = await this.#findByConfirmationToken(token);
+
+    if (!RESPONDABLE_STATUSES.includes(appointment.status)) {
+      throw new ConflictError("Este turno ya no admite respuesta. Comuníquese con la clínica");
+    }
+
+    // Se ve hasta 1 h después del inicio, pero se responde solo hasta el inicio
+    if (getSecondsToAppointmentStart(appointment.date, appointment.slots) <= 0) {
+      throw new ConflictError("El turno ya empezó. Comuníquese con la clínica");
+    }
+
+    // Una sola respuesta por link. La clave no se borra: el paciente sigue viendo el turno.
+    // Si Redis falla (503), el turno no se toca
+    const closed = await closeConfirmationToken(token);
+    if (closed === -1) {
+      // Venció entre la lectura y el cierre
+      throw new InvalidLinkError("El link no es válido o ya venció. Comuníquese con la clínica");
+    }
+    if (closed === 0) {
+      throw new ConflictError("Este turno ya fue respondido. Comuníquese con la clínica");
+    }
+
+    // #applyStatus es compartido con recepción y sus errores son internos (doctor inactivo, horario ocupado,
+    // caída de la base): el paciente recibe un mensaje único y el middleware registra el motivo real (cause)
+    try {
+      await this.#applyStatus(appointment, PATIENT_RESPONSES[response]);
+    } catch (error) {
+      throw new ConflictError("No se pudo registrar su respuesta. Comuníquese con la clínica", { cause: error });
+    }
+
+    return AppointmentDTO.toPublicResponse(appointment);
   }
 
 /**
@@ -865,6 +976,20 @@ async finalize(appointmentID, user) {
       throw new ConflictError("No se puede cambiar el estado de un turno en espera, en consulta o finalizado");
     }
 
+    return this.#applyStatus(appointment, status);
+  }
+
+  /**
+   * Cambiar el estado de un turno ya leído (lo usan changeStatus y la respuesta del paciente desde el link)
+   *
+   * Controla el estado leído en la misma escritura: si cambió después de leerlo, no se pisa.
+   *
+   * @param {Object} appointment Turno leído, con doctor y paciente populados. Queda con el estado nuevo
+   * @param {String} status Estado nuevo
+   * @returns {Object} Turno con el estado actualizado
+   */
+  async #applyStatus(appointment, status) {
+    const appointmentID = appointment._id.toString();
     const fields = { status };
 
     // Mismas reglas que al crear, ignorando el propio turno en los conflictos:

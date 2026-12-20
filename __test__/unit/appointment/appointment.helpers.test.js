@@ -1,4 +1,5 @@
-import { addDays, appointmentOverlaps, getDaySchedule, getDaySlots } from '../../../src/modules/appointment/appointment.helpers.js';
+import { jest } from '@jest/globals';
+import { addDays, appointmentOverlaps, getDaySchedule, getDaySlots, getSecondsToAppointmentStart } from '../../../src/modules/appointment/appointment.helpers.js';
 
 // Reglas de horario de los turnos: la grilla de slots de un día, qué horario aplica a cada fecha
 // y cuándo dos turnos se superponen. La reserva y la disponibilidad dependen de las tres.
@@ -48,5 +49,21 @@ describe('appointmentOverlaps', () => {
     // Un turno reservado con 60 min ocupa también el slot de 30 min siguiente
     const tenToEleven = { slots: [600], duration: 60 };
     expect(appointmentOverlaps(tenToEleven, 630, 660)).toBe(true);
+  });
+});
+
+describe('getSecondsToAppointmentStart', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('cuenta los segundos hasta el inicio del turno en la hora de la clínica (UTC-3)', () => {
+    // 08:00 en la clínica (11:00 UTC)
+    jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-11-02T08:00:00-03:00').getTime());
+
+    // Turno a las 10:00: faltan 2 h
+    expect(getSecondsToAppointmentStart('2026-11-02', [600, 630])).toBe(2 * 60 * 60);
+    // Turno en tres días: sin tope
+    expect(getSecondsToAppointmentStart('2026-11-05', [600])).toBe(74 * 60 * 60);
+    // Turno de las 08:00: ya empezó
+    expect(getSecondsToAppointmentStart('2026-11-02', [480])).toBe(0);
   });
 });

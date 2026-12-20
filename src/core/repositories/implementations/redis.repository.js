@@ -104,6 +104,12 @@ class RedisRepository extends SessionRepository {
         await redisClient.del(key);
     }
 
+    // Ejecuta un script Lua: Redis lo corre como un solo comando, sin intercalar otros
+    async runScript(script, keys) {
+        const redisClient = await getRedisClient();
+        return await redisClient.eval(script, { keys: keys });
+    }
+
     // Lee una clave. Devuelve null si no existe o ya venció
     async getKey(key) {
         const redisClient = await getRedisClient();

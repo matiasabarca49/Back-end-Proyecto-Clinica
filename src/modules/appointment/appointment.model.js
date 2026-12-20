@@ -58,7 +58,7 @@ const appointmentSchema = new mongoose.Schema({
         maxlength: 500
     },
     // Fecha y hora en que se envió el recordatorio por WhatsApp. null = no enviado.
-    // Vuelve a null si el turno cambia de fecha, horario o paciente
+    // Vuelve a null si el turno cambia de fecha, horario, paciente o doctor
     reminderSentAt: {
         type: Date,
         default: null

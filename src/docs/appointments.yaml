@@ -357,6 +357,91 @@ paths:
         "500":
           description: "Error en el servidor"
 
+  /api/appointments/confirmation/view:
+    post:
+      summary: "Ver el turno desde el link de confirmación (público)"
+      description: >
+        Sin sesión: el token del link es la autorización. Es POST para que el token viaje en el body y no
+        en la URL. Devuelve solo fecha, horario, estado, doctor y nombre del paciente (sin consultorio,
+        datos de contacto ni datos clínicos). El link se puede ver hasta 1 h después del inicio del turno,
+        aunque el paciente ya haya respondido. Rate limit por IP.
+      tags:
+        - Appointments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmationToken"
+      responses:
+        "200":
+          description: "Turno del link"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: "#/components/schemas/AppointmentPublicResponse"
+        "400":
+          description: "Token con formato inválido"
+        "404":
+          description: "El link no es válido o ya venció: vencido, inventado o de un envío anterior (mismo mensaje para todos)"
+        "429":
+          description: "Demasiados intentos desde la misma IP"
+        "503":
+          description: "Redis no responde"
+
+  /api/appointments/confirmation:
+    post:
+      summary: "Responder el turno desde el link de confirmación (público)"
+      description: >
+        El paciente responde asisto (confirm → confirmed), cancelo (cancel → canceled) o reprogramo
+        (reschedule → rescheduled). Solo turnos pending o rescheduled y hasta que empiece el turno. Una sola
+        respuesta por link: se cierra antes de cambiar el estado, pero se sigue viendo hasta que vence.
+        Notifica a recepción por Socket.IO. Rate limit por IP.
+      tags:
+        - Appointments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ConfirmationToken"
+                - type: object
+                  required: [response]
+                  properties:
+                    response:
+                      type: string
+                      enum: ["confirm", "cancel", "reschedule"]
+      responses:
+        "200":
+          description: "Turno con el estado nuevo"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: "#/components/schemas/AppointmentPublicResponse"
+        "400":
+          description: "Token con formato inválido o respuesta fuera de confirm, cancel o reschedule"
+        "404":
+          description: "El link no es válido o ya venció (mismo mensaje para todos los casos)"
+        "409":
+          description: "El link ya fue respondido, el turno ya empezó, no está pendiente ni reprogramado, o no se pudo aplicar la respuesta (mensaje genérico; el motivo queda en el log)"
+        "429":
+          description: "Demasiados intentos desde la misma IP"
+        "503":
+          description: "Redis no responde: el turno no se modifica"
+
   /api/appointments/{id}:
     get:
       summary: "Obtener un turno por ID"
@@ -495,11 +580,14 @@ paths:
 
   /api/appointments/{id}/reminder:
     patch:
-      summary: "Registrar el envío del recordatorio por WhatsApp"
+      summary: "Registrar el envío del recordatorio por WhatsApp y generar el link de confirmación"
       description: >
-        Guarda en reminderSentAt la fecha y hora del servidor, en una sola operación atómica.
-        Solo turnos pending o confirmed y sin recordatorio; vuelve a null si el turno cambia de fecha, horario o paciente.
-        Roles: admin, employee, doctor (solo sus turnos).
+        Guarda en reminderSentAt la fecha y hora del servidor y devuelve el link para el paciente
+        (`<frontend>/turno#<token>`; el token va después del # para que no llegue a ningún servidor).
+        Solo turnos pending, confirmed o rescheduled que no empezaron. Volver a enviar pisa la fecha y el link
+        anterior deja de servir. El link vence 1 h después del inicio del turno (hora de la clínica, UTC-3).
+        reminderSentAt vuelve a null, y el link deja de servir, si el turno cambia de fecha,
+        horario, paciente o doctor. Roles: admin, employee, doctor (solo sus turnos).
       tags:
         - Appointments
       security:
@@ -523,13 +611,26 @@ paths:
                     type: boolean
                     example: true
                   data:
-                    $ref: "#/components/schemas/AppointmentResponse"
+                    allOf:
+                      - $ref: "#/components/schemas/AppointmentResponse"
+                      - type: object
+                        properties:
+                          confirmationLink:
+                            type: string
+                            description: "Link para enviar al paciente por WhatsApp"
+                            example: "https://clinica.example.com/turno#3q2-7wL0xYk9a1b2c3d4e5f6g7h8i9j0kLmNoPqRsTu"
         "400":
           description: "ID inválido"
+        "403":
+          description: "Un doctor sobre un turno de otro doctor"
+        "404":
+          description: "Turno no encontrado"
         "409":
-          description: "El turno no existe, es de otro doctor, no está pendiente o confirmado, o el recordatorio ya fue enviado"
+          description: "El turno no está pendiente, confirmado ni reprogramado; ya empezó; o cambió mientras se actualizaba"
         "500":
           description: "Error en el servidor"
+        "503":
+          description: "Redis no responde: el turno queda marcado sin link; volver a enviar genera uno nuevo"
 
   /api/appointments/{id}/call:
     patch:
@@ -928,6 +1029,38 @@ components:
           nullable: true
           description: "Fecha y hora del envío del recordatorio por WhatsApp; null si no se envió"
           example: "2026-12-18T14:30:00.000Z"
+
+    ConfirmationToken:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: "Token del link (lo que va después del #)"
+
+    AppointmentPublicResponse:
+      type: object
+      description: "Lo que ve el paciente desde el link: sin consultorio, datos de contacto ni datos clínicos"
+      properties:
+        date:
+          type: string
+          format: date
+          example: "2026-11-02"
+        slotsText:
+          type: string
+          example: "10:00 - 10:30"
+        status:
+          $ref: "#/components/schemas/AppointmentStatus"
+        doctor:
+          type: object
+          properties:
+            name: { type: string }
+            lastName: { type: string }
+        patient:
+          type: object
+          properties:
+            name: { type: string }
 
     AppointmentResponse:
       type: object

@@ -209,6 +209,43 @@ export const markReminderSent = async (req, res, next) => {
     }
 };
 
+/**
+ * Ver el turno desde el link de confirmación (público)
+ */
+export const getConfirmation = async (req, res, next) => {
+    try {
+        const token = req.body.token;
+
+        const appointment = await appointmentsService.getByConfirmationToken(token);
+
+        return res.status(200).json({
+            success: true,
+            data: appointment
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Responder el turno desde el link de confirmación (público)
+ */
+export const respondConfirmation = async (req, res, next) => {
+    try {
+        const token = req.body.token;
+        const response = req.body.response;
+
+        const appointment = await appointmentsService.respondConfirmation(token, response);
+
+        return res.status(200).json({
+            success: true,
+            data: appointment
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const checkInAppointment = async (req, res, next) => {
     try {
 

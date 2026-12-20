@@ -1,10 +1,10 @@
 import AppError from './AppErrors.js';
 
 /**
- * Error cuando el servicio no está disponible (500)
+ * Error cuando un servicio del que depende la API no está disponible (503): Redis, el microservicio de PDF
  */
 export class ServiceUnavailableError extends AppError {
-  constructor(message = 'Servicio no disponible') {
-    super(message, 500);
+  constructor(message = 'Servicio no disponible', options = {}) {
+    super(message, 503, options);
   }
 }

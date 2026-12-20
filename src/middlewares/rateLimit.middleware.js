@@ -128,6 +128,14 @@ export const refreshTokenLimit = createLimit(
   "Demasiadas renovaciones de sesión, intente más tarde"
 )
 
+// Por IP: los endpoints públicos del link de confirmación de turnos no tienen sesión
+export const confirmationLimit = createLimit(
+  'appointment-confirmation',
+  15 * 60 * 1000,
+  30,
+  "Demasiados intentos, intente más tarde"
+);
+
 // Por usuario (va después de authToken): cada pregunta a la IA tiene costo en el proveedor.
 // Cuenta preguntas, no llamadas al modelo (una pregunta puede hacer hasta AI_MAX_MODEL_CALLS)
 export const aiChatLimit = createLimit(
