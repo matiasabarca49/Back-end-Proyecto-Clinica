@@ -8,10 +8,11 @@ import { Doctor } from '../../../src/modules/doctor/doctor.model.js';
 import { Patient } from '../../../src/modules/patient/patient.model.js';
 import { clearDB, createAdminSession, createAdminToken, createAdminUser } from '../../../__test__/helpers.tests.js';
 import CacheService from '../../../src/core/services/cache.service.js';
-import RedisRepository from '../../../src/core/repositories/implementations/redis.repository.js';
 import MongoRepository from '../../../src/core/repositories/implementations/mongo.repository.js';
 import { getRedisClient } from '../../../src/config/redis.config.js';
 import { getTodaySTR } from '../../../src/utils/dates.helper.js';
+import { emailQueue } from '../../../src/core/queues/email.queue.js';
+import { requiredEnvVars } from '../../../src/config/env.config.js';
 
 // Fechas fijas de noviembre de 2026: 01 domingo, 02 lunes, 04 miércoles, 07 sábado
 const MONDAY = '2026-11-02';
@@ -159,6 +160,21 @@ describe('POST /api/appointments', () => {
     const res = await book({ slots: [600] }).expect(400);
     expect(res.body.error.message).toBe('El paciente ya tiene un turno reservado en ese horario');
   });
+
+  it('si no se puede encolar el email de confirmación, responde 201: el turno ya quedó guardado', async () => {
+    // Con un error el front lo daría por no reservado, y al reintentar recibiría 409 por su propio turno
+    // En los tests no hay configuración de correo: sin esto, create omite el email antes de encolarlo
+    const emailEnabled = requiredEnvVars.email;
+    requiredEnvVars.email = true;
+    jest.spyOn(emailQueue, 'add').mockRejectedValue(new Error('Redis no respondió en 500 ms'));
+    try {
+      const res = await book({ slots: [600] }).expect(201);
+      expect(await Appointment.exists({ _id: res.body.data.id })).toBeTruthy();
+    } finally {
+      requiredEnvVars.email = emailEnabled;
+      jest.restoreAllMocks();
+    }
+  });
 });
 
 describe('PATCH /api/appointments/:id/status', () => {
@@ -305,6 +321,8 @@ describe('Recordatorio y link de confirmación', () => {
   // Endpoints públicos: sin cookie
   const view = (token) => request(app).post('/api/appointments/confirmation/view').send({ token });
   const respond = (token, response) => request(app).post('/api/appointments/confirmation').send({ token, response });
+  // Con el formato de un token real, pero sin turno
+  const fakeToken = crypto.randomBytes(32).toString('base64url');
 
   it('registra el envío y el listado lo devuelve; no se envía para un turno que ya empezó ni para uno cancelado', async () => {
     const { body } = await bookFuture({ slots: [600] }).expect(201);
@@ -323,29 +341,46 @@ describe('Recordatorio y link de confirmación', () => {
     await remind(canceled.body.data.id).expect(409);
   });
 
-  it('el link vence 1 h después del inicio del turno, también después de responder', async () => {
+  it('el link se guarda en el turno (solo el hash, vence 1 h después del inicio) y no en Redis', async () => {
+    const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
+    const token = tokenOf(await remind(body.data.id).expect(200));
+    const hash = crypto.createHash('sha256').update(token).digest('hex');
+
+    const saved = await Appointment.findById(body.data.id).lean();
+    expect(saved.confirmTokenHash).toBe(hash);
+    expect(saved.confirmClosedAt).toBeNull();
+    // Turno a las 10:00 en la clínica (UTC-3), más 1 h
+    const expected = new Date(`${FUTURE_MONDAY}T11:00:00-03:00`).getTime();
+    expect(Math.abs(saved.confirmExpiresAt.getTime() - expected)).toBeLessThan(2000);
+
+    const redis = await getRedisClient();
+    expect(await redis.exists(`appointment:confirm:test:${hash}`)).toBe(0);
+
+    // Responder cierra el link sin cambiar el vencimiento
+    await respond(token, 'confirm').expect(200);
+    const answered = await Appointment.findById(body.data.id).lean();
+    expect(answered.confirmClosedAt).not.toBeNull();
+    expect(answered.confirmExpiresAt).toEqual(saved.confirmExpiresAt);
+  });
+
+  it('un link inventado o vencido da 404, sin 500', async () => {
     const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
     const token = tokenOf(await remind(body.data.id).expect(200));
 
-    const redis = await getRedisClient();
-    const hash = crypto.createHash('sha256').update(token).digest('hex');
-    const ttl = await redis.ttl(`appointment:confirm:test:${hash}`);
+    await view(fakeToken).expect(404);
+    await respond(fakeToken, 'confirm').expect(404);
 
-    // Turno a las 10:00 en la clínica (UTC-3), más 1 h
-    const expected = Math.floor((new Date(`${FUTURE_MONDAY}T10:00:00-03:00`).getTime() - Date.now()) / 1000) + 60 * 60;
-    expect(ttl).toBeGreaterThan(expected - 10);
-    expect(ttl).toBeLessThanOrEqual(expected);
-
-    // Cerrar el link reescribe la clave: tiene que conservar el vencimiento
-    await respond(token, 'confirm').expect(200);
-    expect(await redis.ttl(`appointment:confirm:test:${hash}`)).toBeGreaterThan(expected - 10);
+    await Appointment.updateOne({ _id: body.data.id }, { confirmExpiresAt: new Date(Date.now() - 1000) });
+    await view(token).expect(404);
+    await respond(token, 'confirm').expect(404);
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('pending');
   });
 
   it('después del inicio el turno se ve, pero no se puede responder', async () => {
     const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
     const token = tokenOf(await remind(body.data.id).expect(200));
 
-    // 30 min después del inicio: el link sigue vivo en Redis
+    // 30 min después del inicio: el link todavía no venció
     jest.spyOn(Date, 'now').mockReturnValue(new Date(`${FUTURE_MONDAY}T10:30:00-03:00`).getTime());
     try {
       await view(token).expect(200);
@@ -401,20 +436,36 @@ describe('Recordatorio y link de confirmación', () => {
     expect(responses.map((res) => res.status).sort()).toEqual([200, 409, 409, 409, 409]);
   });
 
-  it('con Redis caído al responder da 503, el turno no cambia y el link sirve cuando Redis vuelve', async () => {
+  it.each([
+    ['caído', () => Promise.reject(new Error('connect ECONNREFUSED'))],
+    ['colgado', () => new Promise(() => {})],
+  ])('con Redis %s el link se ve y se responde', async (_, redisAnswer) => {
     const { body } = await bookFuture({ slots: [600], status: 'pending' }).expect(201);
     const token = tokenOf(await remind(body.data.id).expect(200));
 
-    // Falla el script que cierra el link
-    jest.spyOn(RedisRepository.prototype, 'runScript').mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    // Los endpoints del link no tienen sesión: Redis solo lo usan los rate limiters
+    const redis = await getRedisClient();
+    jest.spyOn(redis, 'sendCommand').mockImplementation(redisAnswer);
     try {
-      await respond(token, 'confirm').expect(503);
+      await view(token).expect(200);
+      await respond(token, 'confirm').expect(200);
     } finally {
       jest.restoreAllMocks();
     }
-    expect((await Appointment.findById(body.data.id).lean()).status).toBe('pending');
+    expect((await Appointment.findById(body.data.id).lean()).status).toBe('confirmed');
+  });
 
-    await respond(token, 'confirm').expect(200);
+  it('el pedido 31 en 15 min desde la misma IP recibe 429; con Redis caído pasa', async () => {
+    for (let i = 0; i < 30; i++) await view(fakeToken).expect(404);
+    await view(fakeToken).expect(429);
+
+    const redis = await getRedisClient();
+    jest.spyOn(redis, 'sendCommand').mockRejectedValue(new Error('connect ECONNREFUSED'));
+    try {
+      await view(fakeToken).expect(404);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 
   it('si no se puede aplicar la respuesta, el paciente recibe un mensaje genérico y el turno no cambia', async () => {
@@ -428,6 +479,11 @@ describe('Recordatorio y link de confirmación', () => {
 
     expect(res.body.error.message).toBe('No se pudo registrar su respuesta. Comuníquese con la clínica');
     expect((await Appointment.findById(body.data.id).lean()).status).toBe('rescheduled');
+
+    // El link queda cerrado igual: el paciente se comunica con la clínica
+    await Doctor.updateOne({ _id: doctorId }, { status: true });
+    const again = await respond(token, 'confirm').expect(409);
+    expect(again.body.error.message).toBe('Este turno ya fue respondido. Comuníquese con la clínica');
   });
 
   it('un turno confirmado se ve desde el link pero no se puede responder', async () => {
@@ -742,6 +798,20 @@ describe('GET /api/appointments/today (cache)', () => {
     const appointment = await createTodayAppointment();
     jest.spyOn(CacheService.prototype, 'get').mockRejectedValue(new Error('Redis caído'));
     jest.spyOn(CacheService.prototype, 'set').mockRejectedValue(new Error('Redis caído'));
+
+    const res = await getToday().expect(200);
+
+    expect(res.body.data.docs.map(doc => doc.id)).toEqual([appointment.id]);
+  });
+
+  it('con Redis colgado lee los turnos de hoy de la DB en vez de quedar esperando', async () => {
+    const appointment = await createTodayAppointment();
+    // Colgado: el cache de hoy no responde nunca; las demás claves (la sesión) usan el Redis real
+    const redis = await getRedisClient();
+    const realGet = redis.get.bind(redis);
+    jest.spyOn(redis, 'get').mockImplementation((key) => (
+      key === todayKey() ? new Promise(() => {}) : realGet(key)
+    ));
 
     const res = await getToday().expect(200);
 

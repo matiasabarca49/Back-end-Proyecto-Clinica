@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import RedisRepository from "../../core/repositories/implementations/redis.repository.js";
-import { ServiceUnavailableError } from "../../core/exceptions/index.js";
 import { requiredEnvVars } from "../../config/env.config.js";
 
 // Horarios de los turnos
@@ -90,16 +88,12 @@ export const slotsToRange = (slots, duration) => {
 
 // Link de confirmación del turno
 //
-// El backend genera un token por envío del recordatorio y lo guarda en Redis por su hash, con el turno
-// y el reminderSentAt de ese envío. El link sirve mientras el turno conserve ese reminderSentAt:
-// reprogramar, cambiar de paciente o de doctor, o reenviar lo cambian, y los links anteriores dejan de servir.
+// El backend genera un token por envío del recordatorio y guarda su hash en el turno (confirmTokenHash),
+// con el vencimiento y el cierre. Reenviar pisa el hash; reprogramar o cambiar de paciente o de doctor
+// lo borra: en los dos casos los links anteriores dejan de servir.
 
-const redisRepository = new RedisRepository();
-
-// El entorno va en la clave porque los tests y el servidor de desarrollo usan el mismo Redis local.
-// La clave es el hash: quien lea Redis no obtiene links válidos
-const buildConfirmationKey = (tokenHash) => `appointment:confirm:${requiredEnvVars.NODE_ENV}:${tokenHash}`;
-const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+// Se guarda el hash: quien lea la base no obtiene links válidos
+export const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 
 /**
  * Segundos que faltan para que empiece el turno, en la hora de la clínica
@@ -116,69 +110,8 @@ export const getSecondsToAppointmentStart = (date, slots) => {
   return Math.floor((start.getTime() - Date.now()) / 1000);
 };
 
-/**
- * Crear el token del link y guardarlo en Redis
- * @param {String} appointmentId ID del turno
- * @param {Date} sentAt reminderSentAt del envío: el link sirve mientras el turno lo conserve
- * @param {Number} ttlSeconds Vencimiento
- * @returns {Promise<String>} Token (va solo en el link, nunca se guarda en claro). Lanza 503 si Redis no responde
- */
-export const createConfirmationToken = async (appointmentId, sentAt, ttlSeconds) => {
-  const token = crypto.randomBytes(32).toString("base64url");
-  // closed pasa a true cuando el paciente responde: el link se sigue viendo, pero no admite otra respuesta
-  const value = JSON.stringify({ appointmentId: appointmentId, sentAt: sentAt.toISOString(), closed: false });
-  try {
-    await redisRepository.setKey(buildConfirmationKey(hashToken(token)), value, ttlSeconds);
-  } catch (error) {
-    // Sin Redis no se puede crear, validar ni cerrar un link. El middleware registra la causa
-    throw new ServiceUnavailableError("El servicio no está disponible, intente más tarde", { cause: error });
-  }
-  return token;
-};
-
-/**
- * Leer a qué turno y envío corresponde un token
- * @param {String} token Token del link
- * @returns {Promise<Object|null>} { appointmentId, sentAt, closed }; null si no existe o venció. Lanza 503 si Redis no responde
- */
-export const readConfirmationToken = async (token) => {
-  let data;
-  try {
-    data = await redisRepository.getKey(buildConfirmationKey(hashToken(token)));
-  } catch (error) {
-    // Sin Redis no se puede crear, validar ni cerrar un link. El middleware registra la causa
-    throw new ServiceUnavailableError("El servicio no está disponible, intente más tarde", { cause: error });
-  }
-  return data ? JSON.parse(data) : null;
-};
-
-/**
- * Cerrar el link para que no admita otra respuesta. La clave sigue: el turno se puede seguir viendo
- * @param {String} token Token del link
- * @returns {Promise<Number>} 1 si este pedido lo cerró; 0 si ya estaba cerrado; -1 si la clave no existe
- * Lanza 503 si Redis no responde
- */
-export const closeConfirmationToken = async (token) => {
-  // Leer, corroborar y marcar en un solo paso: Redis ejecuta el script sin intercalar otros comandos,
-  // así que entre pedidos simultáneos solo uno encuentra closed en false.
-  // KEEPTTL conserva el vencimiento: sin él, el SET dejaría la clave sin vencer
-  const CLOSE_SCRIPT = `
-    local data = redis.call('GET', KEYS[1])
-    if not data then return -1 end
-    local saved = cjson.decode(data)
-    if saved.closed then return 0 end
-    saved.closed = true
-    redis.call('SET', KEYS[1], cjson.encode(saved), 'KEEPTTL')
-    return 1
-  `;
-
-  try {
-    return await redisRepository.runScript(CLOSE_SCRIPT, [buildConfirmationKey(hashToken(token))]);
-  } catch (error) {
-    // Sin Redis no se puede crear, validar ni cerrar un link. El middleware registra la causa
-    throw new ServiceUnavailableError("El servicio no está disponible, intente más tarde", { cause: error });
-  }
-};
+// Token del link: va solo en el link, nunca se guarda en claro
+export const createConfirmationToken = () => crypto.randomBytes(32).toString("base64url");
 
 // El link apunta al front. El token va después del #: el navegador no lo envía a ningún servidor
 export const buildConfirmationLink = (token) => `${requiredEnvVars.ORIGIN_FRONTEND}/turno#${token}`;

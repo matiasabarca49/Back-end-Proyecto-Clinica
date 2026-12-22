@@ -1,10 +1,11 @@
 import AuthService from "../auth.service.js";
-const authService = new AuthService()
 
 
 export const authGoogle = async (req, res) => {
 
     try{
+        // Se crea acá y no al cargar el archivo: ver auth.controller.js
+        const authService = new AuthService();
         const loginData = await authService.loginGoogle(req.user)
         
         //Generar cookie con el accessToken y refreshToken

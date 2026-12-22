@@ -25,8 +25,7 @@ import {
   slotsToRange,
   getSecondsToAppointmentStart,
   createConfirmationToken,
-  readConfirmationToken,
-  closeConfirmationToken,
+  hashToken,
   buildConfirmationLink,
 } from "./appointment.helpers.js";
 import {
@@ -437,21 +436,19 @@ export default class AppointmentsService extends BaseService {
     const patientFullName = `${patient.name} ${patient.lastName}`;
     const appointmentTime = slotsToRange(appointmentAdded.slots, appointmentAdded.duration);
 
-    const emailSent = await sendAppointmentConfirmation(
-      patient.email,
-      patientFullName,
-      appointmentAdded.date,
-      appointmentTime,
-    );
-
-    if (emailSent) {
-      logger.info(`Email de confirmación enviado a ${patient.email}`);
-    } else {
-      logger.error(
-        `Error al enviar email a ${patient.email} (problema con el transporter)`,
+    // Solo se encola: el envío lo hace el worker. Si no se puede encolar, el turno ya está guardado y se responde igual
+    try {
+      await sendAppointmentConfirmation(
+        patient.email,
+        patientFullName,
+        appointmentAdded.date,
+        appointmentTime,
       );
+      logger.info({ message: "Email de confirmación encolado", appointment: appointmentAdded._id.toString() });
+    } catch (error) {
+      logger.error({ message: "No se pudo encolar el email de confirmación del turno", appointment: appointmentAdded._id.toString(), error: error.message });
     }
-  
+
     return this.toShortDTO(objAppointment);
   }
 
@@ -506,6 +503,8 @@ export default class AppointmentsService extends BaseService {
       // Un cancelado o ausente no se reabre acá: eso va por el cambio de estado
       const RESET_STATUSES = ["confirmed", "rescheduled"];
       fields.reminderSentAt = null;
+      // El link era por la reserva anterior: deja de servir
+      fields.confirmTokenHash = null;
       if (RESET_STATUSES.includes(current.status)) fields.status = "pending";
     }
 
@@ -722,7 +721,7 @@ export default class AppointmentsService extends BaseService {
     // Estados en los que se puede enviar el recordatorio con el link
     const REMINDER_STATUSES = ["pending", "confirmed", "rescheduled"];
     // El link vive hasta 1 h después del inicio del turno
-    const LINK_AFTER_START_SECONDS = 60 * 60;
+    const LINK_AFTER_START_MS = 60 * 60 * 1000;
 
     const appointment = await this.repository.findByFilter({ _id: appointmentID });
 
@@ -740,13 +739,22 @@ export default class AppointmentsService extends BaseService {
     if (secondsToStart <= 0) {
       throw new ConflictError("El turno ya empezó: no se puede enviar el recordatorio");
     }
-    const ttlSeconds = secondsToStart + LINK_AFTER_START_SECONDS;
 
-    // lastChange en el filtro: si el turno cambió desde que se leyó (estado, horario, paciente, otro envío), no se marca
+    // lastChange en el filtro: si el turno cambió desde que se leyó (estado, horario, paciente, otro envío), no se marca.
+    // El link se guarda en el mismo update: si falla, no hay link
     const sentAt = new Date();
+    // Inicio del turno: el momento del envío más lo que falta para que empiece
+    // (secondsToStart se redondea hacia abajo: puede quedar unos milisegundos antes)
+    const appointmentStart = new Date(sentAt.getTime() + secondsToStart * 1000);
+    const token = createConfirmationToken();
     const updateAppointment = await this.repository.updateByFilter(
       { _id: appointmentID, lastChange: appointment.lastChange },
-      { reminderSentAt: sentAt },
+      {
+        reminderSentAt: sentAt,
+        confirmTokenHash: hashToken(token),
+        confirmExpiresAt: new Date(appointmentStart.getTime() + LINK_AFTER_START_MS),
+        confirmClosedAt: null,
+      },
     );
 
     if (!updateAppointment) {
@@ -755,9 +763,6 @@ export default class AppointmentsService extends BaseService {
 
     // El cache de /today incluye reminderSentAt: se limpia apenas cambia en Mongo
     this.deleteCacheAppointment();
-
-    // Si Redis falla (503), el turno queda marcado sin link: volver a enviar genera uno nuevo
-    const token = await createConfirmationToken(appointmentID, sentAt, ttlSeconds);
 
     return { ...this.toDTO(updateAppointment), confirmationLink: buildConfirmationLink(token) };
   }
@@ -773,13 +778,13 @@ export default class AppointmentsService extends BaseService {
   async #findByConfirmationToken(token) {
     const invalidLink = new InvalidLinkError("El link no es válido o ya venció. Comuníquese con la clínica");
 
-    const saved = await readConfirmationToken(token);
-    if (!saved) throw invalidLink;
+    // Reenviar pisa el hash y cambiar la reserva lo borra: un link de un envío anterior no encuentra el turno
+    const appointment = await this.repository.findByFilter({
+      confirmTokenHash: hashToken(token),
+      confirmExpiresAt: { $gt: new Date() },
+    });
 
-    const appointment = await this.repository.findByFilter({ _id: saved.appointmentId });
-
-    // El link sirve solo con el envío vigente: reprogramar, cambiar de paciente o de doctor, o reenviar cambian reminderSentAt
-    if (!appointment || appointment.reminderSentAt?.toISOString() !== saved.sentAt) throw invalidLink;
+    if (!appointment) throw invalidLink;
 
     return appointment;
   }
@@ -822,14 +827,15 @@ export default class AppointmentsService extends BaseService {
       throw new ConflictError("El turno ya empezó. Comuníquese con la clínica");
     }
 
-    // Una sola respuesta por link. La clave no se borra: el paciente sigue viendo el turno.
-    // Si Redis falla (503), el turno no se toca
-    const closed = await closeConfirmationToken(token);
-    if (closed === -1) {
-      // Venció entre la lectura y el cierre
-      throw new InvalidLinkError("El link no es válido o ya venció. Comuníquese con la clínica");
-    }
-    if (closed === 0) {
+    // Una sola respuesta por link: se cierra antes de cambiar el estado, y queda cerrado aunque ese cambio
+    // falle (el paciente se comunica con la clínica). confirmClosedAt en null en el filtro: entre pedidos
+    // simultáneos solo uno lo cierra. El paciente sigue viendo el turno hasta que vence
+    const now = new Date();
+    const closed = await this.repository.updateByFilter(
+      { _id: appointment._id, confirmTokenHash: appointment.confirmTokenHash, confirmClosedAt: null, confirmExpiresAt: { $gt: now } },
+      { confirmClosedAt: now },
+    );
+    if (!closed) {
       throw new ConflictError("Este turno ya fue respondido. Comuníquese con la clínica");
     }
 

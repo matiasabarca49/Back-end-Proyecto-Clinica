@@ -5,6 +5,7 @@
 
 import transporter from "../config/mailer.config.js";
 import { emailQueue } from "../core/queues/email.queue.js";
+import { waitForRedis } from "../config/redis.config.js";
 
 const SENDER_NAME = "Clínica Odontológica";
 const EMAIL_USER = process.env.EMAIL_USER;
@@ -140,6 +141,19 @@ const sendEmail = async ({ to, subject, html }) => {
 };
 
 /**
+ * Encola un email para que lo envíe el worker
+ *
+ * Con Redis caído add() rechaza al instante (la conexión de la cola no tiene offline queue); con Redis colgado
+ * no responde nunca, y waitForRedis deja de esperarlo. En los dos casos lanza: quien llama decide qué hacer.
+ *
+ * @param {Object} email Destinatario, asunto y HTML ({ to, subject, html })
+ * @returns {Promise<Object>} Job encolado
+ */
+const enqueueEmail = async (email) => {
+  return await waitForRedis(emailQueue.add("sendEmail", email));
+};
+
+/**
  * Envía un email con el código de verificación 2FA
  */
 export const send2FACode = async (email, name, code) => {
@@ -172,7 +186,7 @@ export const send2FACode = async (email, name, code) => {
     </div>
   `;
 
-  return await emailQueue.add("sendEmail",{
+  return await enqueueEmail({
     to: email,
     subject: `🔐 Tu código de verificación: ${code}`,
     html: emailTemplate(content, COLORS.primary),
@@ -215,7 +229,7 @@ export const sendLoginSuccessNotification = async (email, name) => {
   `;
 
   
-  return await emailQueue.add("sendEmail",{
+  return await enqueueEmail({
     to: email,
     subject: "✅ Inicio de sesión exitoso",
     html: emailTemplate(content, COLORS.success),
@@ -257,7 +271,7 @@ export const sendPasswordResetEmail = async (email, name, token, expiresIn = "15
     </details>
   `;
 
-  return await emailQueue.add("sendEmail", {
+  return await enqueueEmail({
     to: email,
     subject: "🔐 Recuperación de contraseña",
     html: emailTemplate(content, COLORS.primary),
@@ -291,7 +305,7 @@ export const sendPasswordUpdatedEmail = async (email, name) => {
     </div>
   `;
 
-  return await emailQueue.add("sendEmail", {
+  return await enqueueEmail({
     to: email,
     subject: "✅ Contraseña actualizada",
     html: emailTemplate(content, COLORS.success),
@@ -359,7 +373,7 @@ export const sendAppointmentConfirmation = async (
     </p>
   `;
 
-  return await emailQueue.add("sendEmail", {
+  return await enqueueEmail({
       to: patientEmail,
       subject: `✅ Turno Confirmado - ${formattedDate}`,
       html: emailTemplate(content, COLORS.success)

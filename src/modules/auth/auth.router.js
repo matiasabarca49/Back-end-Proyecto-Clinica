@@ -11,7 +11,7 @@ const router = new Router();
  * @route GET /api/session/current
  * @desc Obtener información del usuario autenticado
  * @access Privado (requiere token de acceso)
- * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis
+ * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis (si Redis falla, consulta el usuario en MongoDB)
  * @returns {Object} Información del usuario autenticado o mensaje de error si no está autenticado
 */
 router.get("/current", authToken, currentUser);
@@ -20,7 +20,7 @@ router.get("/current", authToken, currentUser);
  * @route GET /api/session/disconnect
  * @desc Cerrar sesión del usuario autenticado
  * @access Privado (requiere token de acceso)
- * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis
+ * @middleware authToken: Verifica el token de acceso en la cookie y valida la sesión en Redis (si Redis falla, consulta el usuario en MongoDB)
  * @returns {Object} Mensaje de éxito o error
 */
 router.get("/disconnect", authToken, disconnectUser);
@@ -59,7 +59,7 @@ router.post("/verify-2fa", loginLimit, validateVerify2fa, verify2FA);
  * @desc  Este endpoint permite regenerar un token de acceso válido utilizando un refresh token. El refresh token debe ser enviado en la cookie de la solicitud. Produce rotación de tokens, invalidando el refresh token anterior y generando uno nuevo. Se actualizan las cookies de sesión con los nuevos tokens.
  * @access Público
  * @Limit refreshTokenLimit 100 solicitudes cada 15 min
- * @middleware authRefreshToken: Verifica el refresh token en la cookie y valida la sesión en Redis. Si es válido, permite continuar con la regeneración del token de acceso.
+ * @middleware authRefreshToken: Verifica la firma y el vencimiento del refresh token de la cookie. El service lo valida contra MongoDB (registrado, sin revocar ni vencer), así que funciona aunque Redis esté caído.
 */
 router.post("/refresh-token", authRefreshToken, refreshTokenLimit, refreshToken);
 

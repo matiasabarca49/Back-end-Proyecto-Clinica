@@ -32,14 +32,16 @@ export const authRefreshToken = async (req, res, next) => {
         return res.status(401).json({ success: false, error: { message: "No existe el token de refresco", statusCode: 401 }});
     }
 
-    const credentials = await verifyRefreshToken(refreshToken)
+    const credentials = verifyRefreshToken(refreshToken)
 
     if(!credentials){
         return res.status(401).json({success: false, error: { message: 'Inactive or expired session', statusCode: 401 }});
     }
 
+    // jti: refreshSession lo valida contra MongoDB y lo revoca al rotar
     req.user = {
         id: credentials.id,
+        jti: credentials.jti,
     };
 
     next();

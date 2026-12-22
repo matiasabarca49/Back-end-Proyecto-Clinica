@@ -18,7 +18,7 @@ describe('isSignedAccessToken', () => {
   });
 
   it('rechaza lo que no es un access token del servidor', () => {
-    const { refreshToken } = generateTokens(user);
+    const { refreshToken } = generateTokens(user, 'jti-de-prueba');
     const forged = jwt.sign({ ...user, type: 'access' }, 'otra-clave', { expiresIn: '30m' });
 
     expect(isSignedAccessToken(refreshToken)).toBe(false);

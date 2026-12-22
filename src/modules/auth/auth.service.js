@@ -1,7 +1,11 @@
-import {AppError, ForbiddenError, InvalidCredentialsError, NotFoundError, ValidationError} from "../../core/exceptions/index.js";
-import { generateTokens } from "../../core/services/jwt.service.js";
+import {AppError, ForbiddenError, InvalidCredentialsError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError} from "../../core/exceptions/index.js";
+import { generateTokens, verifyRefreshToken } from "../../core/services/jwt.service.js";
 import { UsersService, UserDTO } from "../user/index.js";
 import RedisRepository from "../../core/repositories/implementations/redis.repository.js";
+import MongoRepository from "../../core/repositories/implementations/mongo.repository.js";
+import { RefreshToken } from "./auth.model.js";
+import { waitForRedis } from "../../config/redis.config.js";
+import { withTransaction } from "../../config/mongoDB.config.js";
 import { send2FACode, sendLoginSuccessNotification, sendPasswordResetEmail, sendPasswordUpdatedEmail } from "../../utils/email.helpers.js";
 import { createhash, isValidPassword} from "../../utils/utils.js";
 import logger from "../../core/logger/logger.js";
@@ -22,6 +26,7 @@ class AuthService {
     constructor() {
         this.usersService = new UsersService();
         this.sessionRepository = new RedisRepository();
+        this.refreshTokenRepository = new MongoRepository(RefreshToken);
     }
 
     async login(credentials) {
@@ -35,12 +40,9 @@ class AuthService {
         // Después de la contraseña: a quien no la conoce no se le revela que la cuenta fue dada de baja
         if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
 
-        //Obtenemos los tokens. accessToken y refreshToken
-        const tokens = generateTokens(user);
+        // Registra el refresh token en MongoDB y firma los tokens con su jti: si el registro falla, el login falla
+        const tokens = await this.#issueTokens(user);
         const { _id, email, rol, name, lastName } = user;
-
-        // Guardar el refresh token en Redis con una expiración de 7 días
-        await this.sessionRepository.saveRefreshToken(_id.toString(), tokens.refreshToken, 7 * 24 * 60 * 60);
 
         //Guardar usuario en redis que expira en 7 dias
         await this.sessionRepository.create({
@@ -74,16 +76,17 @@ class AuthService {
 
         await this.sessionRepository.saveTwoFactorCode(key, code, TWO_FACTOR_EXPIRATION);
 
-        // Enviar email con el código usando helper
-        const sent = await send2FACode(
-            user.email,
-            user.name,
-            code
-        );
-
-        if (!sent) {
-            await this.sessionRepository.deleteTwoFactorCode(key);
-            throw new AppError('No se pudo enviar el código de verificación', 500);
+        // El código solo viaja en el email: si no se puede encolar, el usuario no tiene cómo usarlo
+        try {
+            await send2FACode(user.email, user.name, code);
+        } catch (error) {
+            // Se borra para no dejar un código que nadie recibió. Si Redis tampoco responde, vence solo
+            try {
+                await waitForRedis(this.sessionRepository.deleteTwoFactorCode(key));
+            } catch (deleteError) {
+                logger.warn({ message: "No se pudo borrar el código 2FA que no se envió", user: key, error: deleteError.message });
+            }
+            throw new ServiceUnavailableError('No se pudo enviar el código de verificación', { cause: error });
         }
 
         return { success: true, message: "Código de verificación enviado correctamente", key: key };
@@ -119,12 +122,9 @@ class AuthService {
         // Lo pueden haber dado de baja después de pedir el código
         if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
         
-        // Generar token JWT
-        const tokens = generateTokens(user);
+        // Registra el refresh token en MongoDB y firma los tokens con su jti: si el registro falla, el login falla
+        const tokens = await this.#issueTokens(user);
         const { id, email, name, lastName, rol } = user;
-
-        // Guardar el refresh token en Redis con una expiración de 7 días
-        await this.sessionRepository.saveRefreshToken(id.toString(), tokens.refreshToken, 7 * 24 * 60 * 60);
 
         //Guardar usuario en redis que expira en 1h
         await this.sessionRepository.create({
@@ -155,12 +155,10 @@ class AuthService {
         if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
         //Formatear para cambiar el ID por _ID
    
-        const tokens = generateTokens(user);
+        // Registra el refresh token en MongoDB y firma los tokens con su jti: si el registro falla, el login falla
+        const tokens = await this.#issueTokens(user);
 
         const {id, email, rol} = user
-
-        // Guardar el refresh token en Redis con una expiración de 7 días
-        await this.sessionRepository.saveRefreshToken(id.toString(), tokens.refreshToken, 7 * 24 * 60 * 60);
 
         //Guardar usuario en redis que expira en 7 dias
         await this.sessionRepository.create({
@@ -177,25 +175,52 @@ class AuthService {
         return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, id, email, rol };
     }
 
+    /**
+     * Cierra la sesión del dispositivo: revoca su refresh token en MongoDB y borra la sesión en Redis
+     *
+     * @param {String} userId Id del usuario (del access token)
+     * @param {String} refreshToken Refresh token de la cookie. Si falta o no es válido, solo se cierra la sesión en Redis
+     * @returns {Boolean} true
+     */
     async logout(userId, refreshToken) {
-        //Eliminar la sesión del usuario en Redis
-        const deleted = await this.sessionRepository.delete(userId);
-        if (!deleted) {
-            throw new AppError('No se pudo eliminar la sesión o no existía', 500);
+        // Primero MongoDB: con el token revocado ya no se renueva la sesión, aunque después falle Redis.
+        // Sin un refresh token válido no hay nada que revocar (ej: la cookie ya venció)
+        const credentials = verifyRefreshToken(refreshToken);
+        if (credentials) {
+            await this.refreshTokenRepository.updateByFilter(
+                { jti: credentials.jti, userId, revokedAt: null },
+                { revokedAt: new Date() }
+            );
         }
 
-        //Eliminar el refresh token del usuario en Redis
-        const isDeleted = await this.sessionRepository.deleteRefreshToken(refreshToken);
-        
-        if(!isDeleted) throw new AppError("No se pudo eliminar el token de refresco", 500)
+        // Cierra la sesión en Redis: su próxima request recibe 401. Si Redis falla, el refresh ya quedó revocado
+        try {
+            await this.sessionRepository.delete(userId);
+        } catch (error) {
+            logger.warn({ message: "No se pudo cerrar en Redis la sesión del logout", error: error.message });
+        }
 
         //registrar inicio de session
         logger.info(`usuario desconectado | user: ${userId}`)
 
-        return deleted;
+        return true;
     }
 
-    async changePassword(currentPassword, newPassword, userSession){
+    /**
+     * Revoca todos los refresh tokens vigentes del usuario (ej: al darlo de baja): ya no renueva la sesión en ningún dispositivo
+     *
+     * @param {String} userId Id del usuario
+     * @param {Object} options Dentro de una transacción, { session }
+     */
+    async revokeAllByUser(userId, options = {}) {
+        await this.refreshTokenRepository.updateManyByFilter(
+            { userId, revokedAt: null },
+            { revokedAt: new Date() },
+            options
+        );
+    }
+
+    async changePassword(currentPassword, newPassword, userSession, refreshToken){
         //Verificar que la password actual sea correcta
         const user = await this.usersService.findByIdWithPassword(userSession.id)
         const checkPassoword = await isValidPassword(user.password, currentPassword)
@@ -208,6 +233,15 @@ class AuthService {
         const userUpdated = await this.usersService.updatePassword(userSession.id, hashPassword, arrayPassword)
         if (!userUpdated) throw new NotFoundError("Usuario", userSession.id);
 
+        // Cierra las sesiones de los demás dispositivos: revoca sus refresh tokens y deja el de este.
+        // No borra session:<id>, que es una por usuario: este dispositivo sigue adentro, y los demás
+        // quedan afuera cuando vence su access token (30 min como máximo).
+        // Sin un refresh token válido en la cookie se revocan todos, también el de este dispositivo
+        const filter = { userId: userSession.id, revokedAt: null };
+        const credentials = verifyRefreshToken(refreshToken);
+        if (credentials) filter.jti = { $ne: credentials.jti };
+        await this.refreshTokenRepository.updateManyByFilter(filter, { revokedAt: new Date() });
+
         // DTO de respuesta: no exponer el hash de la contraseña ni el historial
         return UserDTO.toResponse(userUpdated)
     }
@@ -219,13 +253,11 @@ class AuthService {
 
         const token = jwt.sign({ id: user._id }, RESET_SECRET, { expiresIn: RESET_EXPIRES })
 
-        // Se encola en vez de esperar al SMTP: si la respuesta tardara solo cuando el email existe, el tiempo lo delataría
-        try {
-            await sendPasswordResetEmail(user.email, user.name, token, RESET_EXPIRES)
-        } catch (error) {
+        // Si la respuesta tardara solo cuando el email existe, el tiempo lo delataría: se encola sin esperar
+        // al SMTP (lo envía el worker) ni a Redis (con Redis colgado, encolar tarda hasta el timeout)
+        sendPasswordResetEmail(user.email, user.name, token, RESET_EXPIRES)
             // No se informa al usuario para no revelar que el email existe
-            logger.error({ message: "No se pudo encolar el email de recuperación", user: user._id.toString(), error: error.message })
-        }
+            .catch(error => logger.error({ message: "No se pudo encolar el email de recuperación", user: user._id.toString(), error: error.message }))
     }
 
     async resetPassword(token, password) {
@@ -247,12 +279,35 @@ class AuthService {
         const userUpdated = await this.usersService.updatePassword(user._id, hashPassword, arrayPassword)
         if (!userUpdated) throw new ValidationError("Token inválido o expirado")
 
+        // Si alguien tenía un refresh token suyo, deja de renovar la sesión: hay que entrar con la contraseña nueva
+        await this.revokeAllByUser(user._id)
+        // Su próxima request recibe 401. Si Redis falla, el refresh ya quedó revocado: el access vence en 30 min
+        try {
+            await waitForRedis(this.sessionRepository.delete(user._id))
+        } catch (error) {
+            logger.warn({ message: "No se pudo cerrar en Redis la sesión al resetear la contraseña", error: error.message })
+        }
+
         sendPasswordUpdatedEmail(user.email, user.name)
             .catch(err => logger.error({
                 message: "Email de confirmación de cambio de contraseña falló",
                 error: err.message || err,
                 stack: err.stack
             }))
+    }
+
+    // Firma los tokens y registra el refresh token en MongoDB, la fuente de verdad del refresh.
+    // Si el registro falla, no se devuelve ningún token
+    async #issueTokens(user, options = {}) {
+        const jti = randomUUID();
+        const tokens = generateTokens(user, jti);
+        await this.refreshTokenRepository.create({
+            jti,
+            userId: user._id || user.id,
+            // El exp del propio refresh JWT: el registro vence junto con el token, sin repetir la duración
+            expiresAt: new Date(jwt.decode(tokens.refreshToken).exp * 1000),
+        }, options);
+        return tokens;
     }
 
     // Rechaza una contraseña ya usada y devuelve su hash junto con el historial actualizado (guarda las últimas 5)
@@ -272,32 +327,52 @@ class AuthService {
         return { hashPassword, arrayPassword }
     }
 
-    async refreshSession(userId, refreshToken) {
-        //Validar usuario
-        const user = await this.usersService.findByIdWithPassword(userId);
+    /**
+     * Renueva la sesión con un refresh token: lo valida contra MongoDB, lo revoca y emite un par nuevo (rotación)
+     *
+     * @param {String} userId Id del usuario (sub del refresh token)
+     * @param {String} jti Id del refresh token (jti), con el que está registrado en MongoDB
+     * @returns {Object} accessToken, refreshToken, id, email y rol
+     * @throws {UnauthorizedError} Usuario inexistente o dado de baja, o token revocado, vencido o sin registro
+     */
+    async refreshSession(userId, jti) {
+        // Mismo mensaje para cualquier rechazo, igual al del middleware del refresh: no se revela el motivo
+        const rejectionMessage = 'Inactive or expired session';
 
-        if (!user) throw new NotFoundError("Usuario", userId);
-        // Antes de tocar los tokens: un dado de baja no renueva la sesión
-        if (!user.active) throw new ForbiddenError('El usuario fue dado de baja');
+        // Antes de tocar los tokens: un dado de baja no renueva la sesión. findById trata igual al inexistente
+        // y al dado de baja, y no trae el hash de la contraseña
+        let user;
+        try {
+            user = await this.usersService.findById(userId);
+        } catch (error) {
+            if (error instanceof NotFoundError) throw new UnauthorizedError(rejectionMessage);
+            throw error;
+        }
 
-        //Eliminar la token de refresco anterior en Redis
-        const isDeleted = await this.sessionRepository.deleteRefreshToken(refreshToken);
+        // Revocar el usado y registrar el nuevo van juntos: si falla el registro, el token usado sigue vigente
+        const tokens = await withTransaction(async (session) => {
+            // Manda MongoDB, aunque Redis tenga la sesión: el token tiene que estar registrado, sin revocar ni vencer.
+            // Valida y revoca en una sola operación: si llegan dos refresh con el mismo token, solo uno pasa
+            const now = new Date();
+            const revoked = await this.refreshTokenRepository.updateByFilter(
+                { jti, userId, revokedAt: null, expiresAt: { $gt: now } },
+                { revokedAt: now },
+                { session }
+            );
+            if (!revoked) throw new UnauthorizedError(rejectionMessage);
 
-        if(!isDeleted) throw new AppError("No se pudo eliminar el token de refresco anterior", 500)
+            return await this.#issueTokens(user, { session });
+        });
 
-        //Generar nuevos tokens
-        const tokens = generateTokens(user);
+        // Recién validado contra MongoDB, volver a crear la sesión en Redis no revive una revocada: así un Redis
+        // vacío se recupera con un refresh. Best effort: con Redis caído o colgado el refresh responde igual
+        try {
+            await waitForRedis(this.sessionRepository.create({ userId, expiration: 7 * 24 * 60 * 60 }));
+        } catch (error) {
+            logger.warn({ message: "No se pudo crear en Redis la sesión del refresh", error: error.message });
+        }
 
-        //Guardar el nuevo refresh token en Redis con una expiración de 7 días
-        await this.sessionRepository.saveRefreshToken(userId, tokens.refreshToken, 7 * 24 * 60 * 60);
-
-        // Actualizar la expiración de la sesión en Redis
-        const isExpirationReset = await this.sessionRepository.resetExpiration(userId, 7 * 24 * 60 * 60);
-
-        if(!isExpirationReset) throw new AppError("No se pudo actualizar la expiración de la sesión", 500)
-
-        const { _id, email, rol } = user;
-        return { ...tokens, id: _id, email, rol };
+        return { ...tokens, id: user.id, email: user.email, rol: user.rol };
     }
 
 }

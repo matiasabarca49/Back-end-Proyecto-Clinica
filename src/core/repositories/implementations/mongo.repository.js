@@ -96,6 +96,12 @@ class MongoRepository extends IRepository{
             .catch(err => { throw toAppError(err) })
     }
 
+    // Actualiza todos los documentos que coinciden. Devuelve el resultado de Mongo (matchedCount, modifiedCount)
+    async updateManyByFilter(filter, toUpdate, options = {}){
+        return await this.model.updateMany(filter, toUpdate, { ...VALIDATION_OPTIONS, ...options })
+            .catch(err => { throw toAppError(err) })
+    }
+
     // Devuelve el documento borrado, o null si no existe. Lee y borra en una sola operación atómica
     async delete(ID, options = {}){
         return await this.model.findOneAndDelete({_id: ID}, options)

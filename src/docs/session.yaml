@@ -101,6 +101,8 @@ paths:
           description: "El usuario fue dado de baja: no se envía el código"
         "500":
           description: "Error en el servidor"
+        "503":
+          description: "No se pudo enviar el código (la cola de emails no responde). El código no queda guardado: hay que pedir otro"
 
   /api/sessions/verify-2fa:
     post:
@@ -216,7 +218,7 @@ paths:
   /api/sessions/reset-password:
     post:
       summary: "Restablecer contraseña"
-      description: "Guarda la nueva contraseña usando el token de recuperación recibido por email. La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo, y no puede ser ninguna de las últimas 5 del usuario. Deja mustChangePassword en false y envía un email de confirmación"
+      description: "Guarda la nueva contraseña usando el token de recuperación recibido por email. La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo, y no puede ser ninguna de las últimas 5 del usuario. Deja mustChangePassword en false y envía un email de confirmación. Cierra todas las sesiones del usuario: revoca sus refresh tokens y borra su sesión en Redis"
       tags:
         - Authorization
       requestBody:
@@ -269,7 +271,7 @@ paths:
   /api/sessions/change-password:
     patch:
       summary: "Cambiar la contraseña"
-      description: "Cambia la contraseña del usuario logueado. Pide la actual, y la nueva debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo. No acepta ninguna de las últimas 5 contraseñas. Deja mustChangePassword en false. Límite: 5 intentos fallidos por hora por usuario"
+      description: "Cambia la contraseña del usuario logueado. Pide la actual, y la nueva debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo. No acepta ninguna de las últimas 5 contraseñas. Deja mustChangePassword en false. El usuario sigue con la sesión en este dispositivo y se cierran las demás: se revocan sus refresh tokens menos el de la cookie de este request (los otros dispositivos quedan afuera cuando vence su access token, 30 minutos como máximo). Límite: 5 intentos fallidos por hora por usuario"
       tags:
         - Authorization
       security:
@@ -323,32 +325,34 @@ paths:
   /api/sessions/refresh-token:
     post:
       summary: "Refrescar token"
-      description: "Genera nuevos tokens de acceso y refresco"
+      description: "Usa la cookie refreshToken para generar tokens de acceso y refresco nuevos, enviados en cookies. El refresh token se valida contra MongoDB (colección refresh_tokens): tiene que estar registrado, sin revocar ni vencer, y el usuario activo. Rota: el token usado queda revocado y el nuevo se registra. Funciona aunque Redis esté caído o sin responder, y vuelve a crear la sesión en Redis (si Redis falla, se ignora). Límite: 100 solicitudes cada 15 minutos"
       tags:
         - Authorization
       responses:
         "200":
-          description: "Contraseña actualizada correctamente"
+          description: "Tokens regenerados"
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  message:
-                    type: string
-                    example: "Contraseña actualizada correctamente"
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Tokens regenerados correctamente"
         "401":
-          description: "Token inválido o expirado"
+          description: "Sin cookie, o token inválido, vencido, revocado o sin registro, o usuario inexistente o dado de baja. El mensaje es el mismo en todos los casos (salvo sin cookie), sin el motivo"
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                    example: "No existe el token de refresco o ha expirado"
-        "403":
-          description: "Token de refresco no válido, o el usuario fue dado de baja"
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: "Más de 100 solicitudes en 15 minutos"
         "500":
           description: "Error en el servidor"
 
@@ -391,7 +395,7 @@ paths:
   /api/sessions/disconnect:
     get:
       summary: "Cerrar sesión / Desconectar usuario"
-      description: "Elimina la cookie de autenticación y cierra la sesión"
+      description: "Cierra la sesión de este dispositivo: revoca su refresh token en MongoDB, borra la sesión en Redis y elimina las cookies. Si Redis falla, el refresh token ya quedó revocado. Los demás dispositivos del usuario reciben 401 y recuperan la sesión con un refresh"
       tags:
         - Authorization
       security:

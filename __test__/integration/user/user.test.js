@@ -1,7 +1,10 @@
+import { jest } from '@jest/globals';
 import request from 'supertest';
 import app from '../../../src/app.js';
 import { User } from '../../../src/modules/user/user.model.js';
 import { Doctor } from '../../../src/modules/doctor/doctor.model.js';
+import RedisRepository from '../../../src/core/repositories/implementations/redis.repository.js';
+import { RefreshToken } from '../../../src/modules/auth/auth.model.js';
 import { clearDB, createAdminSession, createAdminToken, createAdminUser } from '../../../__test__/helpers.tests.js';
 
 let accessToken;
@@ -170,20 +173,23 @@ describe('DELETE /api/users/:id', () => {
     await asEmployee().expect(401);
   });
 
-  it('un usuario dado de baja no puede renovar la sesión con su refresh token', async () => {
-    // Login real: deja en Redis la sesión y el refresh token
+  it('la baja revoca los refresh tokens de todas sus sesiones, y ninguna puede renovarse', async () => {
     await api.post('/api/users').send({
       name: 'Laura', lastName: 'Diaz', email: 'laura.diaz@test.com', password: 'Segura123!', rol: 'employee',
     }).expect(201);
-    const login = await request(app).post('/api/sessions/login')
+    // Dos dispositivos: cada login registra su refresh token en MongoDB
+    const loginLaura = () => request(app).post('/api/sessions/login')
       .send({ email: 'laura.diaz@test.com', password: 'Segura123!' }).expect(200);
-    const cookies = login.headers['set-cookie'];
-    const refresh = () => request(app).post('/api/sessions/refresh-token').set('Cookie', cookies);
+    const firstLogin = await loginLaura();
+    const secondLogin = await loginLaura();
+    const userId = firstLogin.body.data.id;
 
-    await api.delete(`/api/users/${login.body.data.id}`).expect(200);
+    await api.delete(`/api/users/${userId}`).expect(200);
 
-    const res = await refresh().expect(403);
-    expect(res.body.error.message).toBe('El usuario fue dado de baja');
+    expect(await RefreshToken.countDocuments({ userId, revokedAt: null })).toBe(0);
+    for (const login of [firstLogin, secondLogin]) {
+      await request(app).post('/api/sessions/refresh-token').set('Cookie', login.headers['set-cookie']).expect(401);
+    }
   });
 
   it('los listados de usuarios y doctores no devuelven a los dados de baja', async () => {
@@ -206,6 +212,21 @@ describe('DELETE /api/users/:id', () => {
     expect(ids(await get('/api/doctors'))).toEqual([activo]);
     expect(ids((await get('/api/doctors?page=1')).docs)).toEqual([activo]);
     expect(ids(await get('/api/doctors/schedules'))).toEqual([activo]);
+  });
+
+  it('con Redis caído al cerrar la sesión, la baja queda guardada y responde 200', async () => {
+    const { body } = await api.post('/api/users').send({
+      name: 'Laura', lastName: 'Diaz', email: 'laura.diaz@test.com', password: 'Segura123!', rol: 'employee',
+    }).expect(201);
+    jest.spyOn(RedisRepository.prototype, 'delete').mockRejectedValueOnce(new Error('The client is offline'));
+
+    try {
+      await api.delete(`/api/users/${body.data.id}`).expect(200);
+    } finally {
+      jest.restoreAllMocks();
+    }
+
+    expect((await User.findById(body.data.id).lean()).active).toBe(false);
   });
 
   it('si falla la baja de la ficha, el usuario no se da de baja', async () => {

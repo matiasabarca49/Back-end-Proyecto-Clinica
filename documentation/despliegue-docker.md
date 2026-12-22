@@ -298,7 +298,7 @@ La aplicación se conecta utilizando la cadena de conexión del Replica Set para
 
 Redis es utilizado para:
 
-- Almacenamiento de sesiones.
+- Almacenamiento de sesiones (`session:<userId>`), como caché: si Redis falla, la sesión se verifica contra MongoDB, y el refresh token se valida siempre contra MongoDB. Ver [arquitectura](arquitectura.md#sesiones-redis-como-caché-y-mongodb-como-fuente-de-verdad).
 - Caché de datos.
 - Gestión de colas mediante BullMQ.
 

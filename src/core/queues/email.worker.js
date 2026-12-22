@@ -1,5 +1,5 @@
 import { Worker } from "bullmq";
-import { redisQueue } from "../../config/redisQueue.config.js";
+import { redisWorkerConnection } from "../../config/redisQueue.config.js";
 import transporter from "../../config/mailer.config.js";
 
 export const emailWorker = new Worker(
@@ -19,6 +19,6 @@ export const emailWorker = new Worker(
 
   },
   {
-    connection: redisQueue
+    connection: redisWorkerConnection
   }
 );

@@ -63,6 +63,22 @@ const appointmentSchema = new mongoose.Schema({
         type: Date,
         default: null
     },
+    // Link de confirmación del envío vigente: hash del token (el token nunca se guarda).
+    // null si no hay link: no se envió, o el turno cambió de fecha, horario, paciente o doctor
+    confirmTokenHash: {
+        type: String,
+        default: null
+    },
+    // Vencimiento del link: 1 h después del inicio del turno
+    confirmExpiresAt: {
+        type: Date,
+        default: null
+    },
+    // Cuándo respondió el paciente. null = el link admite respuesta
+    confirmClosedAt: {
+        type: Date,
+        default: null
+    },
     // Dientes tratados en este turno (estado completo de cada diente). Empieza vacío.
     // Se guarda en el odontograma del paciente al finalizar el turno.
     odontogram: {
@@ -81,6 +97,9 @@ appointmentSchema.index({ doctorID: 1, date: 1, slots: 1 }, { unique: true, ...a
 
 //Constraint para evitar que un paciente tenga dos turnos activos que empiecen a la misma hora
 appointmentSchema.index({ patientID: 1, date: 1, slots: 1 }, { unique: true, ...activeOnly });
+
+// Cada link apunta a un solo turno. Los turnos sin link (null) quedan fuera del índice
+appointmentSchema.index({ confirmTokenHash: 1 }, { unique: true, partialFilterExpression: { confirmTokenHash: { $type: "string" } } });
 
 // Population
 appointmentSchema.pre("find", function() {

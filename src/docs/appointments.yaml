@@ -391,9 +391,7 @@ paths:
         "404":
           description: "El link no es válido o ya venció: vencido, inventado o de un envío anterior (mismo mensaje para todos)"
         "429":
-          description: "Demasiados intentos desde la misma IP"
-        "503":
-          description: "Redis no responde"
+          description: "Demasiados intentos desde la misma IP (si Redis falla, el límite no se aplica)"
 
   /api/appointments/confirmation:
     post:
@@ -401,7 +399,9 @@ paths:
       description: >
         El paciente responde asisto (confirm → confirmed), cancelo (cancel → canceled) o reprogramo
         (reschedule → rescheduled). Solo turnos pending o rescheduled y hasta que empiece el turno. Una sola
-        respuesta por link: se cierra antes de cambiar el estado, pero se sigue viendo hasta que vence.
+        respuesta por link: se cierra antes de cambiar el estado y queda cerrado aunque ese cambio falle
+        (el paciente se comunica con la clínica); se sigue viendo hasta que vence. Funciona con Redis caído:
+        el link vive en el turno, en MongoDB.
         Notifica a recepción por Socket.IO. Rate limit por IP.
       tags:
         - Appointments
@@ -438,9 +438,7 @@ paths:
         "409":
           description: "El link ya fue respondido, el turno ya empezó, no está pendiente ni reprogramado, o no se pudo aplicar la respuesta (mensaje genérico; el motivo queda en el log)"
         "429":
-          description: "Demasiados intentos desde la misma IP"
-        "503":
-          description: "Redis no responde: el turno no se modifica"
+          description: "Demasiados intentos desde la misma IP (si Redis falla, el límite no se aplica)"
 
   /api/appointments/{id}:
     get:
@@ -584,7 +582,8 @@ paths:
     patch:
       summary: "Registrar el envío del recordatorio por WhatsApp y generar el link de confirmación"
       description: >
-        Guarda en reminderSentAt la fecha y hora del servidor y devuelve el link para el paciente
+        Guarda en reminderSentAt la fecha y hora del servidor y, en el mismo update, el hash del token,
+        su vencimiento y su cierre (confirmTokenHash, confirmExpiresAt, confirmClosedAt). Devuelve el link para el paciente
         (`<frontend>/turno#<token>`; el token va después del # para que no llegue a ningún servidor).
         Solo turnos pending, confirmed o rescheduled que no empezaron. Volver a enviar pisa la fecha y el link
         anterior deja de servir. El link vence 1 h después del inicio del turno (hora de la clínica, UTC-3).
@@ -631,8 +630,6 @@ paths:
           description: "El turno no está pendiente, confirmado ni reprogramado; ya empezó; o cambió mientras se actualizaba"
         "500":
           description: "Error en el servidor"
-        "503":
-          description: "Redis no responde: el turno queda marcado sin link; volver a enviar genera uno nuevo"
 
   /api/appointments/{id}/call:
     patch:

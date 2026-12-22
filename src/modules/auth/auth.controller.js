@@ -1,14 +1,16 @@
 import AuthService from "./auth.service.js";
 import { UsersService } from "../user/index.js";
+import { NotFoundError } from "../../core/exceptions/index.js";
 
 
-const authService = new AuthService();
-const userService = new UsersService()
+// Los services se crean en cada controller y no al cargar el archivo: UsersService importa AuthService
+// (para revocar sesiones en la baja) y crearlos acá, con user todavía cargándose, rompe el arranque
 
 // =======================
 // LOGIN ORIGINAL (SIN 2FA)
 // =======================
 export const loginUser = async (req,res, next)=>{
+    const authService = new AuthService();
     const {email, password } = req.body;
     try {  
         const loginData = await authService.login({email: email, password: password});
@@ -36,6 +38,7 @@ export const loginUser = async (req,res, next)=>{
 // LOGIN CON 2FA (PRIMER PASO - ENVÍO DEL CÓDIGO)
 // =======================
 export const loginUser2fa = async (req, res, next) => {
+  const authService = new AuthService();
   try {
     const { email} = req.body;
     const login2factor = await authService.login2factor(email);
@@ -60,6 +63,7 @@ export const loginUser2fa = async (req, res, next) => {
 // VERIFICAR 2FA (SEGUNDO PASO)
 // =======================
 export const verify2FA = async (req, res, next) => {
+  const authService = new AuthService();
   try {
     const { userId, code } = req.body;
     
@@ -86,10 +90,12 @@ export const verify2FA = async (req, res, next) => {
 };
 
 export const changePassword = async (req, res, next) =>{
+  const authService = new AuthService();
   try {
     const {currentPassword, newPassword} = req.body
 
-    const updatedPassoword = await authService.changePassword(currentPassword, newPassword, req.user);
+    // Con el refresh token de la cookie se sabe qué sesión es esta: sigue abierta y se cierran las demás
+    const updatedPassoword = await authService.changePassword(currentPassword, newPassword, req.user, req.cookies.refreshToken);
 
     return res.status(200).json({success: true, data: updatedPassoword})
 
@@ -103,6 +109,7 @@ export const changePassword = async (req, res, next) =>{
 // SOLICITAR RECUPERACIÓN DE CONTRASEÑA
 // =======================
 export const forgotPassword = async (req, res, next) => {
+  const authService = new AuthService();
   try {
     await authService.forgotPassword(req.body.email);
 
@@ -118,6 +125,7 @@ export const forgotPassword = async (req, res, next) => {
 // RESETEAR CONTRASEÑA CON TOKEN
 // =======================
 export const resetPassword = async (req, res, next) => {
+  const authService = new AuthService();
   try {
     const { token, password } = req.body;
 
@@ -134,6 +142,7 @@ export const resetPassword = async (req, res, next) => {
 // CURRENT USER
 // =======================
 export const currentUser = async (req, res, next) => {
+  const userService = new UsersService();
   try {
 
       if(!req.user) throw new UnauthorizedError('Usuario no autenticado');
@@ -143,6 +152,12 @@ export const currentUser = async (req, res, next) => {
       return res.status(200).json({ success: true, data: user })
          
     } catch (error) { 
+        // Usuario dado de baja con un access token todavía vigente: al cliente no le llega el id.
+        // El mensaje original queda en el log como cause
+        if (error instanceof NotFoundError) {
+            error.cause = new Error(error.message);
+            error.message = "No se pudo obtener el usuario";
+        }
         next(error)
     }
 };
@@ -151,6 +166,7 @@ export const currentUser = async (req, res, next) => {
 // LOGOUT
 // =======================
 export const disconnectUser = async (req, res, next) =>{
+    const authService = new AuthService();
     try {
 
       // Verificar si la cookie de acceso existe
@@ -178,9 +194,10 @@ export const disconnectUser = async (req, res, next) =>{
 };
 
 export const refreshToken = async (req, res, next) => {
+    const authService = new AuthService();
     try {
       
-      const TokenData = await authService.refreshSession(req.user.id, req.cookies.refreshToken);
+      const TokenData = await authService.refreshSession(req.user.id, req.user.jti);
 
       //Generar cookie con el accessToken y refreshToken
       res.cookie('accessToken', TokenData.accessToken, {

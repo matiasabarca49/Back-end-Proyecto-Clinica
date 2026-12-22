@@ -53,6 +53,135 @@ flowchart LR
 4. Guarda en Redis solo la pregunta y la respuesta final, libera el candado y responde `{ text, usage, action? }`.
 5. Si una tool `prepare_*` preparó algo, la `action` va solo al front: el modelo recibe `{ prepared: true }`.
 
+### 3.1 Mensajes: historial y formato por proveedor
+
+El service y el gateway hablan un **formato neutro** (typedefs en `ai.gateway.js`). Cada adapter lo traduce al
+formato de su SDK, y traduce la respuesta de vuelta. Fuera de `adapters/` nadie conoce el formato de un proveedor.
+
+**Mensajes neutros:**
+
+| `role` | Campos | Cuándo existe |
+|---|---|---|
+| `user` | `content` | La pregunta del admin |
+| `assistant` | `content`, y si pidió tools: `toolCalls` y `providerData` | La respuesta del modelo |
+| `tool` | `toolCallId`, `name`, `result` | El resultado de una tool, uno por cada `toolCall` |
+
+- `toolCalls`: `[{ id, name, args }]`. El `id` une el pedido con su resultado. Si el proveedor no manda id, lo genera el adapter.
+- `providerData`: la respuesta original del proveedor, que se reenvía sin tocar en la llamada siguiente. Es opaca: solo
+  la lee el adapter que la creó (Gemini 3 exige recibir de vuelta su firma de razonamiento).
+- `result`: un objeto JSON, el resultado de la tool o `{ error }`.
+
+**Qué se guarda y qué no:**
+
+- En Redis (`ai:conv:<entorno>:<userId>`) solo quedan las preguntas (`user`) y las respuestas finales en texto
+  (`assistant` con `content`). Como máximo 10 mensajes (5 vueltas).
+- Los pedidos de tools (`assistant` con `toolCalls`) y sus resultados (`tool`) existen solo durante la petición: se
+  agregan a `messages` en el loop y se descartan al responder. En la pregunta siguiente el modelo ve el texto que
+  respondió, pero no los datos que leyó con las tools.
+
+**Respuesta neutra del adapter** (`AIResponse`): `{ text, usage: { input, output }, stopReason, toolCalls, providerData }`.
+`stopReason` es `end`, `max_tokens`, `tool_use`, `refusal` u `other`. Con `tool_use` el service ejecuta las tools y vuelve
+a llamar. Con cualquier otro, responde.
+
+#### Ejemplo: una pregunta con una tool
+
+El admin pregunta *"¿Tenemos algún paciente que se llame Gomez?"*, sin historial previo.
+
+**Llamada 1.** El service manda la pregunta y las tools:
+
+```js
+messages = [
+  { role: 'user', content: '¿Tenemos algún paciente que se llame Gomez?' },
+]
+```
+
+El modelo pide una tool. El adapter devuelve:
+
+```js
+{
+  text: '',
+  stopReason: 'tool_use',
+  toolCalls: [{ id: 'a1b2', name: 'search_patients', args: { query: 'Gomez' } }],
+  usage: { input: 1450, output: 38 },
+  providerData: { /* respuesta original de Gemini, con su firma */ },
+}
+```
+
+**El backend ejecuta la tool** (`runTool` → `PatientsService`) y agrega el pedido y su resultado:
+
+```js
+messages = [
+  { role: 'user', content: '¿Tenemos algún paciente que se llame Gomez?' },
+  { role: 'assistant', content: '', toolCalls: [{ id: 'a1b2', name: 'search_patients', args: { query: 'Gomez' } }],
+    providerData: { /* sin tocar */ } },
+  { role: 'tool', toolCallId: 'a1b2', name: 'search_patients',
+    result: { patients: [{ id: '6b29…', name: 'Ana', lastName: 'Gomez' }], total: 1 } },
+]
+```
+
+**Llamada 2.** Con el resultado, el modelo termina:
+
+```js
+{ text: 'Sí, hay una paciente: Ana Gomez.', stopReason: 'end', toolCalls: [], usage: { input: 1530, output: 14 } }
+```
+
+**Se guarda en Redis** solo la pregunta y la respuesta final:
+
+```js
+[
+  { role: 'user', content: '¿Tenemos algún paciente que se llame Gomez?' },
+  { role: 'assistant', content: 'Sí, hay una paciente: Ana Gomez.' },
+]
+```
+
+Si el modelo necesita más datos (por ejemplo, buscar al doctor y después sus horarios libres), el ciclo se repite:
+cada llamada agrega su `assistant` con `toolCalls` y los `tool` con los resultados, hasta que el modelo responda texto o se
+llegue a `AI_MAX_MODEL_CALLS`.
+
+#### Traducción a Google Gemini (`adapters/google.adapter.js`)
+
+**Petición:**
+
+| Neutro | Gemini |
+|---|---|
+| `system` | `config.systemInstruction` |
+| `tools` (`name`, `description`, `parameters`) | `config.tools: [{ functionDeclarations }]`, con `parameters` como `parametersJsonSchema` (JSON Schema sin traducir) |
+| `user` | `{ role: 'user', parts: [{ text }] }` |
+| `assistant` del historial (solo texto) | `{ role: 'model', parts: [{ text }] }` |
+| `assistant` con `providerData` | El `providerData` tal cual llegó (el `content` del candidato, con la firma) |
+| `tool` | Parte `functionResponse: { id?, name, response: result }`. Los resultados seguidos van juntos en un solo `{ role: 'user', parts: [...] }`. El `id` va solo si lo mandó Google |
+
+La llamada 2 del ejemplo, ya traducida:
+
+```js
+contents: [
+  { role: 'user', parts: [{ text: '¿Tenemos algún paciente que se llame Gomez?' }] },
+  // providerData sin tocar
+  { role: 'model', parts: [{ functionCall: { id: 'a1b2', name: 'search_patients', args: { query: 'Gomez' } }, thoughtSignature: '…' }] },
+  { role: 'user', parts: [{ functionResponse: { id: 'a1b2', name: 'search_patients',
+      response: { patients: [{ id: '6b29…', name: 'Ana', lastName: 'Gomez' }], total: 1 } } }] },
+]
+```
+
+**Respuesta:**
+
+| Gemini | Neutro |
+|---|---|
+| Partes con `text` que no son razonamiento (`thought`) | `text`, unidas |
+| Partes `functionCall` | `toolCalls`, con un `id` generado si Google no lo manda |
+| `usageMetadata` | `usage.input` = `promptTokenCount`; `usage.output` = `candidatesTokenCount` + `thoughtsTokenCount` (Google cobra el razonamiento como salida) |
+| Hay `functionCall` | `stopReason: 'tool_use'` (Gemini no tiene un `finishReason` propio para esto) |
+| `STOP` | `end` |
+| `MAX_TOKENS` o `CONTINUATION` | `max_tokens` |
+| Pregunta bloqueada o `SAFETY`, `RECITATION`, `PROHIBITED_CONTENT`, … | `refusal` |
+| Otro | `other` |
+| `candidates[0].content` | `providerData` |
+
+`automaticContinuation: false`: el SDK no reenvía la petición por su cuenta. Cada llamada es una sola petición, la que
+contó la reserva de tokens.
+
+Anthropic y OpenAI todavía no tienen adapter (ver [Proveedores](#2-proveedores)).
+
 ## 4. Endpoints
 
 Detalle en Swagger: `src/docs/ai.yaml` (`/api/docs`).

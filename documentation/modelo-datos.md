@@ -19,6 +19,7 @@ Las principales colecciones del sistema son:
 - Doctors(Odontólogos)
 - Users(Usuarios del sistema)
 - Appointments(Turnos)
+- refresh_tokens(Refresh tokens emitidos)
 
 ---
 
@@ -170,6 +171,31 @@ Roles posibles:
 
 - doctor
 
+# 5.1 RefreshToken (refresh_tokens)
+
+Un documento por cada refresh token emitido (login, 2FA, Google y cada refresh). Es la fuente de verdad del refresh: un refresh token solo sirve si su documento existe, no está revocado y no venció. Modelo en `modules/auth/auth.model.js`.
+
+```json
+{
+  "_id": "6948c1f2aa5e694290340c11",
+  "jti": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+  "userId": "698a0f4baa5e694290340bfe",
+  "createdAt": "date",
+  "expiresAt": "date",
+  "revokedAt": null
+}
+```
+
+- **jti:** id del token, el mismo que va en el claim `jti` del refresh JWT. Se guarda solo el `jti`, nunca el token.
+- **expiresAt:** el `exp` del refresh JWT (7 días después de emitirlo).
+- **revokedAt:** `null` mientras está vigente. Se marca al rotarlo (cada refresh revoca el usado y crea uno nuevo), en el logout, en la baja del usuario, al resetear la contraseña y al cambiarla (en el cambio, todos menos el del dispositivo que la cambió).
+
+Índices:
+
+- único en `jti`;
+- en `userId` (revocar todos los de un usuario);
+- TTL en `expiresAt` (`expireAfterSeconds: 0`): MongoDB borra el documento cuando vence. El borrado no es instantáneo, así que las consultas también filtran por `expiresAt`.
+
 # 6. Appointment(Turnos)
 
 Representa los turnos asignados entre pacientes y doctores.
@@ -187,6 +213,10 @@ Representa los turnos asignados entre pacientes y doctores.
   "status": "confirmed",
   "observations": "",
   "odontogram": [],
+  "reminderSentAt": "date | null",
+  "confirmTokenHash": "9f86d081884c7d65... | null",
+  "confirmExpiresAt": "date | null",
+  "confirmClosedAt": "date | null",
   "created": "date",
   "lastChange": "date"
 }
@@ -196,6 +226,11 @@ Representa los turnos asignados entre pacientes y doctores.
 - **slots:** minuto del día en que empieza cada slot, consecutivos en la grilla del doctor (`[840, 870]` = 14:00 y 14:30).
 - **duration:** minutos de cada slot: la frecuencia del doctor al reservar. Se guarda en el turno para que un cambio de frecuencia no altere los turnos ya reservados. El turno dura `slots.length × duration` (el ejemplo, de 14:00 a 15:00).
 - **odontogram:** dientes tratados en el turno; al finalizarlo se fusionan en el odontograma del paciente.
+- **reminderSentAt:** cuándo se envió el recordatorio por WhatsApp; `null` si no se envió.
+- **Link de confirmación** (lo genera el envío del recordatorio; un solo link por turno):
+  - **confirmTokenHash:** SHA-256 del token del link. El token nunca se guarda. Reenviar el recordatorio lo pisa, y cambiar la fecha, el horario, el paciente o el doctor lo vuelve a `null`: en los dos casos el link anterior deja de servir. Índice único parcial (solo los que tienen hash).
+  - **confirmExpiresAt:** vencimiento del link, 1 h después del inicio del turno. Responder se puede solo hasta el inicio.
+  - **confirmClosedAt:** cuándo respondió el paciente; `null` si todavía puede responder. Se cierra antes de cambiar el estado y queda cerrado aunque ese cambio falle.
 
 Estados posibles:
 
@@ -220,6 +255,8 @@ Appointment  1 --- 1   Patient
 Doctor       1 --- N   Appointment  
 Appointment  1 --- 1   Doctor
 
+User         1 --- N   RefreshToken
+
 Cada turno referencia:
 
 - un paciente
@@ -243,6 +280,8 @@ Cada turno referencia:
 |-----------|-------------|
 | Crear, editar o borrar un usuario doctor | `users` + `doctors` |
 | Finalizar un turno (fusiona su odontograma en el paciente) | `appointments` + `patients` |
+| Dar de baja un usuario (revoca sus refresh tokens) | `users` (+ `doctors`) + `refresh_tokens` |
+| Refresh de la sesión (revoca el token usado y registra el nuevo) | `refresh_tokens` |
 
 Cada operación dentro de la transacción recibe `{ session }`. Requiere MongoDB como replica set (ver [despliegue en docker](despliegue-docker.md)).
 

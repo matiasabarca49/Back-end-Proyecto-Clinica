@@ -1,6 +1,6 @@
 import {rateLimit} from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
-import { getRedisClient } from '../config/redis.config.js';
+import { getRedisClient, waitForRedis } from '../config/redis.config.js';
 import { requiredEnvVars } from '../config/env.config.js';
 
 const { NODE_ENV, AI_CHAT_DAILY_LIMIT } = requiredEnvVars;
@@ -9,7 +9,11 @@ const { NODE_ENV, AI_CHAT_DAILY_LIMIT } = requiredEnvVars;
 // El entorno va en el prefijo porque los tests y el servidor de desarrollo usan el mismo Redis local
 const createStore = (name) => new RedisStore({
   prefix: `rl:${NODE_ENV}:${name}:`,
-  sendCommand: async (...args) => (await getRedisClient()).sendCommand(args),
+  // Con Redis colgado, en 500 ms el comando falla como con Redis caído (sin esto, toda request quedaba esperando)
+  sendCommand: async (...args) => {
+    const redisClient = await getRedisClient();
+    return waitForRedis(redisClient.sendCommand(args));
+  },
 });
 
 // onlyFailed: solo cuentan las respuestas con status >= 400; las exitosas no gastan cupo.
@@ -121,11 +125,13 @@ export const forgotPasswordAccountLimit = createLimit(
   { keyGenerator: (req) => req.body.email }
 );
 
+// passOnStoreError: con Redis caído el refresh tiene que llegar a MongoDB. No abre un hueco: exige un refresh JWT firmado
 export const refreshTokenLimit = createLimit(
   'refresh-token',
   15 * 60 * 1000,
   100,
-  "Demasiadas renovaciones de sesión, intente más tarde"
+  "Demasiadas renovaciones de sesión, intente más tarde",
+  { passOnStoreError: true }
 )
 
 // Por IP: los endpoints públicos del link de confirmación de turnos no tienen sesión
@@ -133,7 +139,9 @@ export const confirmationLimit = createLimit(
   'appointment-confirmation',
   15 * 60 * 1000,
   30,
-  "Demasiados intentos, intente más tarde"
+  "Demasiados intentos, intente más tarde",
+  // El link vive en MongoDB: si cae Redis, que siga funcionando. Adivinar un token (32 bytes aleatorios) no es viable
+  { passOnStoreError: true }
 );
 
 // Por usuario (va después de authToken): cada pregunta a la IA tiene costo en el proveedor.

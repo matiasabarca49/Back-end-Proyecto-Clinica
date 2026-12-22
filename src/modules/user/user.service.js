@@ -2,6 +2,7 @@
 import { UserDTO } from "./user.dto.js";
 import { DoctorsService } from "../doctor/index.js";
 import { AppointmentsService } from "../appointment/index.js";
+import { AuthService } from "../auth/index.js";
 //Model
 import { User } from "./user.model.js";
 //Utils
@@ -15,6 +16,7 @@ import { searchRegex } from "../../shared/utils/regex.helper.js";
 import { getRequestId } from "../../core/request-context/requestContext.js";
 import { withTransaction } from "../../config/mongoDB.config.js";
 import RedisRepository from "../../core/repositories/implementations/redis.repository.js";
+import logger from "../../core/logger/logger.js";
 
 const sessionRepository = new RedisRepository();
 
@@ -222,11 +224,20 @@ class UsersService extends BaseService{
                 const doctorService = new DoctorsService();
                 await doctorService.delete(userID, { session });
             }
+
+            // En la misma transacción que la baja: ninguno de sus refresh tokens vuelve a renovar la sesión
+            const authService = new AuthService();
+            await authService.revokeAllByUser(userID, { session });
             return user;
         });
 
-        // Después de guardar la baja: cierra la sesión en Redis, y su próxima request recibe 401
-        await sessionRepository.delete(userID);
+        // Después de guardar la baja: cierra la sesión en Redis, y su próxima request recibe 401.
+        // Con Redis caído la baja ya quedó guardada: el middleware de auth consulta MongoDB y también lo rechaza
+        try {
+            await sessionRepository.delete(userID);
+        } catch (error) {
+            logger.warn({ message: "No se pudo cerrar en Redis la sesión del usuario dado de baja", error: error.message });
+        }
 
         return this.toDTO(deletedUser);
     }
@@ -274,6 +285,16 @@ class UsersService extends BaseService{
      */
     async findByIdWithPassword(id){
         return await super.findById(id)
+    }
+
+    /**
+     * Indica si el usuario existe y no fue dado de baja. Lee solo el campo active
+     * @param {String} id - ID del usuario
+     * @returns {Promise<Boolean>}
+     */
+    async isActive(id){
+        const user = await super.findActiveById(id, { projection: { active: 1 } })
+        return user !== null
     }
 
     /**
